@@ -16,6 +16,11 @@ with `?endpoint=NAME` to filter to one endpoint and
 `?window_hours=N` to look back N hours instead of the configured
 default window (24 unless `latency_p95_window_hours` or
 --latency-p95-default-window-hours says otherwise). GET
+/api/latency-p99 is the p99 twin of that endpoint: the same payload
+as `--latency-p99-report --latency-p99-format json`, with the same
+`?endpoint=NAME` and `?window_hours=N` — the p99 is judged over the
+same window as the p95, so the two endpoints can never disagree
+about the window. GET
 /api/uptime returns the rolling-window uptime summary as JSON:
 per endpoint, uptime % and total downtime over the last 24 hours,
 7 days, and 30 days, with the SLA target compared against the
@@ -2128,6 +2133,86 @@ def make_handler(history, endpoints, status_page_sources=None,
                 payload = json.dumps(
                     latency_p95_report_payload(
                         latency_p95_snapshot(
+                            history, scoped,
+                            window_hours=window_hours,
+                            uniform_window_hours=uniform_window))
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            if parsed.path == "/api/latency-p99":
+                # The p99 twin of GET /api/latency-p95: the same
+                # windowed report as JSON — the same payload as
+                # `--latency-p99-report --latency-p99-format json`,
+                # from the same shared `latency_p99_snapshot` the
+                # dashboard and the digest read, so the endpoint
+                # and the report can never disagree. ?endpoint=NAME
+                # filters to one endpoint (an unknown name is a
+                # 400, like the p95 endpoint's), and
+                # ?window_hours=N looks back N hours instead of
+                # the configured default window — the same window
+                # the p95 is judged over, so the two endpoints can
+                # never disagree about the window either — with an
+                # explicit per-call window winning over a
+                # per-endpoint override too; a bad window is a 400
+                # the same way.
+                query = parse_qs(parsed.query)
+                name = query.get("endpoint", [None])[0]
+                if name is None:
+                    scoped = endpoints
+                else:
+                    scoped = [ep for ep in endpoints
+                              if ep["name"] == name]
+                    if not scoped:
+                        error = json.dumps(
+                            {"error": f"unknown endpoint {name!r}"}
+                        ).encode("utf-8")
+                        self.send_response(400)
+                        self.send_header("Content-Type",
+                                         "application/json")
+                        self.send_header("Content-Length",
+                                         str(len(error)))
+                        self.end_headers()
+                        self.wfile.write(error)
+                        return
+                window_param = query.get("window_hours", [None])[0]
+                if window_param is None:
+                    window_hours = _resolve_p95_window(
+                        latency_p95_window)
+                    uniform_window = None
+                else:
+                    try:
+                        window_hours = float(window_param)
+                        if (not math.isfinite(window_hours)
+                                or window_hours <= 0):
+                            raise ValueError(
+                                "window_hours must be a positive "
+                                "number of hours")
+                    except ValueError:
+                        error = json.dumps(
+                            {"error":
+                             f"invalid window_hours "
+                             f"{window_param!r}: must be a positive "
+                             "number of hours"}).encode("utf-8")
+                        self.send_response(400)
+                        self.send_header("Content-Type",
+                                         "application/json")
+                        self.send_header("Content-Length",
+                                         str(len(error)))
+                        self.end_headers()
+                        self.wfile.write(error)
+                        return
+                    # An explicit per-call window wins over the
+                    # per-endpoint overrides as well as the
+                    # default, so the endpoint answers exactly
+                    # the window it was asked for.
+                    uniform_window = window_hours
+                payload = json.dumps(
+                    latency_p99_report_payload(
+                        latency_p99_snapshot(
                             history, scoped,
                             window_hours=window_hours,
                             uniform_window_hours=uniform_window))

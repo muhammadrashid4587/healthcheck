@@ -122,7 +122,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   same rows as CSV or JSON instead (the CSV adds the window, the
   p99, threshold, and overage as numbers; the JSON adds the full
   snapshot rows plus the summary counts), so the report can go
-  into a spreadsheet or a script.
+  into a spreadsheet or a script. `GET /api/latency-p99` on the
+  dashboard server serves the same JSON live, so a script can poll
+  the p99 state instead of re-running the export, with
+  `?endpoint=NAME` to filter to one endpoint and
+  `?window_hours=N` to look back N hours instead of the
+  configured default window.
   `--latency-p99-alert` fires the same alerts once from the
   command line and exits, for a cron job or a manual check — a
   fresh process carries no record of an earlier crossing, so a
@@ -372,7 +377,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   configured default window (a bad window is a 400 with a JSON
   error, like an unknown endpoint). The payload names the window
   it covers (`window_hours`), so a script can tell a 1-hour p95
-  from a 24-hour one.
+  from a 24-hour one. `GET /api/latency-p99` is the p99 twin of
+  that endpoint: the same payload as `--latency-p99-report
+  --latency-p99-format json`, with the same `?endpoint=NAME` and
+  `?window_hours=N` — judged over the same window as the p95, so
+  the two endpoints can never disagree about the window.
 - SLA reporting: an endpoint can declare an `sla_target` (e.g.
   99.9); `python3 -m healthcheck.cli --config config.json
   --sla-report 2026-11` prints that calendar month's uptime per
@@ -2151,8 +2160,43 @@ make test   # python3 -m unittest discover -s tests -v
   the window, the p99, threshold, and overage as numbers; the
   JSON adds the full snapshot rows plus the summary counts) —
   done in 0.85.0.
+- [x] Latency-p99 report over HTTP (`GET /api/latency-p99` on
+  the dashboard server): the p99 twin of `GET /api/latency-p95`
+  — the same windowed p99 report as JSON (the generation time,
+  one object per endpoint with p99, threshold, alert, and the
+  dashboard's text, and the summary counts), served live from
+  the persisted history, so a script can poll the p99 state
+  instead of re-running the export. `?endpoint=NAME` filters to
+  one endpoint, and an unknown name is a 400 with a JSON error,
+  like the p95 endpoint's. `?window_hours=N` looks back N hours
+  instead of the configured default window — the same window
+  the p95 is judged over, so the two endpoints can never
+  disagree about the window — and an explicit per-call window
+  wins over a per-endpoint override too, like the p95 endpoint's.
+  A bad window is a 400 with a JSON error. It reuses the
+  export's payload builder, so the endpoint and
+  `--latency-p99-format json` can never disagree — done in
+  0.86.0.
 
 ## Changelog
+
+- **0.86.0** — `GET /api/latency-p99` live endpoint mirroring
+  `GET /api/latency-p95`: the windowed p99 latency report as
+  JSON — the same payload as `--latency-p99-report
+  --latency-p99-format json` — served live from the persisted
+  history, so a script can poll the p99 state instead of
+  re-running the export. `?endpoint=NAME` filters to one
+  endpoint (an unknown name is a 400 with a JSON error, like the
+  p95 endpoint's) and `?window_hours=N` looks back N hours
+  instead of the configured default window — the same window the
+  p95 is judged over, so the two endpoints can never disagree
+  about the window — with an explicit per-call window winning
+  over a per-endpoint override too. A bad window is a 400 with a
+  JSON error. It reuses the export's payload builder, so the
+  endpoint and the JSON export can never disagree. Honest
+  limits: the p99 only sees what the persisted history kept
+  (`history` checks per endpoint, so a thin history makes the
+  p99 jumpy — with few checks the p99 is just the slowest one).
 
 - **0.85.0** — `--latency-p99-report` one-shot report (text /
   CSV / JSON) mirroring `--latency-p95-report`: print every
