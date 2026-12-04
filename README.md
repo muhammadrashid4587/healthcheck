@@ -361,7 +361,13 @@ endpoint, and serves a small status dashboard over `http.server`.
   expiry as plain text — days left, soonest first, with a
   summary line (with `--cert-expiry-out PATH` to write it to a
   file instead) — so an operator can see the whole cert estate
-  at a glance without opening the dashboard.
+  at a glance without opening the dashboard. `GET
+  /api/cert-expiry` on the dashboard server serves the same
+  figures live as JSON — the same payload the report prints,
+  per endpoint plus the summary counts — with `?endpoint=NAME`
+  to filter to one endpoint (an unknown name is a 400 with a
+  JSON error, like `GET /api/incidents`); the summary then
+  counts only the rows served.
 - A JSON API: `GET /api/status` on the dashboard server returns the
   same data as JSON (status, uptime all-time / 24h / 7d, latency,
   last check, recent incidents and their duration histogram,
@@ -392,7 +398,14 @@ endpoint, and serves a small status dashboard over `http.server`.
   outage load instead of re-running the export, with
   `?endpoint=NAME` to filter to one endpoint (an unknown name is
   a 400 with a JSON error, like `GET /api/incidents`); the total
-  then sums only the rows served.
+  then sums only the rows served. `GET /api/cert-expiry` returns
+  the certificate-expiry figures as JSON — the same payload as
+  `--cert-expiry-report`, per endpoint plus the summary counts
+  (expired, expiring soon, ok, unknown) — so a script can poll
+  the cert estate instead of re-running the export, with
+  `?endpoint=NAME` to filter to one endpoint (an unknown name is
+  a 400 with a JSON error, like `GET /api/incidents`); the
+  summary then counts only the rows served.
 - SLA reporting: an endpoint can declare an `sla_target` (e.g.
   99.9); `python3 -m healthcheck.cli --config config.json
   --sla-report 2026-11` prints that calendar month's uptime per
@@ -2199,8 +2212,39 @@ make test   # python3 -m unittest discover -s tests -v
   served. It reuses the same `downtime_snapshot` the text
   report builds on, so the endpoint and the report can never
   disagree — done in 0.87.0.
+- [x] Cert expiry over HTTP (`GET /api/cert-expiry` on the
+  dashboard server): the same certificate-expiry figures
+  `--cert-expiry-report` prints as text — per endpoint, plus
+  the summary counts of expired, expiring soon, ok, and unknown
+  — as JSON, served live from the persisted history, so a script
+  can poll the cert estate instead of re-running the export.
+  `?endpoint=NAME` filters to one endpoint, and an unknown name
+  is a 400 with a JSON error, like `GET /api/incidents`; the
+  summary then counts only the rows served. It reuses the same
+  `cert_expiry_snapshot` the text report builds on, so the
+  endpoint and the report can never disagree — done in 0.88.0.
 
 ## Changelog
+
+- **0.88.0** — `GET /api/cert-expiry` live endpoint mirroring
+  `--cert-expiry-report`: the certificate-expiry figures as
+  JSON — per endpoint, plus the summary counts of expired,
+  expiring soon, ok, and unknown — served live from the
+  persisted history, so a script can poll the cert estate
+  instead of re-running the export. `?endpoint=NAME` filters to
+  one endpoint (an unknown name is a 400 with a JSON error, like
+  `GET /api/incidents`); the summary then counts only the rows
+  served. It reuses the same `cert_expiry_snapshot` the text
+  report builds on — and the summary counts now live in one
+  shared `cert_expiry_summary` helper the text report and the
+  payload both read, so the endpoint and the text report can
+  never disagree. Honest limits: the endpoint reads
+  the last recorded check per endpoint — a certificate renewed
+  since the last check still shows the old expiry until the
+  next check runs; it never probes live. Next: a
+  `--cert-expiry-format csv` / `json` export for the one-shot
+  report, reusing the endpoint's payload builder, so the report
+  can go into a spreadsheet or a script.
 
 - **0.87.0** — `GET /api/downtime` live endpoint mirroring
   `--downtime-report`: the rolling-window downtime figures as

@@ -28,7 +28,12 @@ per endpoint, uptime % and total downtime over the last 24 hours,
 figures on their own as JSON — the same payload
 `--downtime-report` prints as text, per endpoint plus a total
 across endpoints — with `?endpoint=NAME` to filter to one
-endpoint. GET /api/incidents returns the recent incidents
+endpoint. GET /api/cert-expiry returns the certificate-expiry
+figures as JSON — the same payload `--cert-expiry-report`
+prints as text, per endpoint plus the summary counts — with
+`?endpoint=NAME` to filter to one endpoint; it reads the last
+recorded check per endpoint, never probing live. GET
+/api/incidents returns the recent incidents
 — the same grouping as the dashboard, `GET /api/status`, and the
 static status page — plus each endpoint's duration histogram over
 those same incidents (the 7 log-spaced buckets from
@@ -1158,6 +1163,29 @@ def latency_p99_snapshot(history, endpoints, now=None, window_hours=24,
             "endpoints": rows}
 
 
+def cert_expiry_summary(snapshot):
+    """Summary counts for a cert-expiry snapshot: expired,
+    expiring soon (inside the endpoint's warning window, not yet
+    lapsed), ok, and unknown (no certificate ever seen). The text
+    report and the JSON payload both read this, so the counts can
+    never disagree."""
+    expired = soon = ok = unknown = 0
+    generated_at = snapshot["generated_at"]
+    for row in snapshot["endpoints"]:
+        days = row["days_remaining"]
+        if days is None:
+            unknown += 1
+        elif days < 0:
+            expired += 1
+        elif cert_expiring_soon(row["expires_at"], row["warn_days"],
+                                now=generated_at):
+            soon += 1
+        else:
+            ok += 1
+    return {"expired": expired, "expiring_soon": soon, "ok": ok,
+            "unknown": unknown}
+
+
 def render_cert_expiry_report(snapshot):
     """Render a cert-expiry snapshot as plain text.
 
@@ -1177,25 +1205,31 @@ def render_cert_expiry_report(snapshot):
              + time.strftime("%Y-%m-%d %H:%M:%S",
                              time.localtime(snapshot["generated_at"]))
              + ")"]
-    expired = soon = ok = unknown = 0
     for row in snapshot["endpoints"]:
         days = row["days_remaining"]
         if days is None:
-            unknown += 1
             lines.append(f"  {row['name']}: - (no certificate seen)")
         else:
-            if days < 0:
-                expired += 1
-            elif cert_expiring_soon(row["expires_at"], row["warn_days"],
-                                    now=snapshot["generated_at"]):
-                soon += 1
-            else:
-                ok += 1
             lines.append(f"  {row['name']}: {row['text']} "
                          f"(warn {row['warn_days']}d)")
-    lines.append(f"  Summary: {expired} expired, {soon} expiring soon, "
-                 f"{ok} ok, {unknown} unknown")
+    counts = cert_expiry_summary(snapshot)
+    lines.append(f"  Summary: {counts['expired']} expired, "
+                 f"{counts['expiring_soon']} expiring soon, "
+                 f"{counts['ok']} ok, {counts['unknown']} unknown")
     return "\n".join(lines) + "\n"
+
+
+def cert_expiry_report_payload(snapshot):
+    """The JSON payload for a cert-expiry report: the generation
+    time, one object per endpoint (the full snapshot row), and
+    the summary counts. Both the live `GET /api/cert-expiry`
+    endpoint and any later `--cert-expiry-format json` export
+    build on this, so the two can never disagree."""
+    return {
+        "generated_at": snapshot["generated_at"],
+        "endpoints": snapshot["endpoints"],
+        "summary": cert_expiry_summary(snapshot),
+    }
 
 
 def latency_p95_summary(snapshot):
@@ -2304,6 +2338,47 @@ def make_handler(history, endpoints, status_page_sources=None,
                         return
                 payload = json.dumps(
                     downtime_snapshot(history, scoped)
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            if parsed.path == "/api/cert-expiry":
+                # The cert-expiry twin of GET /api/downtime: the
+                # same certificate-expiry figures as JSON — the
+                # same payload `--cert-expiry-report` prints as
+                # text, from the same shared
+                # `cert_expiry_snapshot` the report builds on, so
+                # the endpoint and the report can never disagree.
+                # ?endpoint=NAME filters to one endpoint (an
+                # unknown name is a 400, like GET /api/incidents);
+                # the summary then counts only the rows served.
+                # No window: a cert expiry is the last recorded
+                # check per endpoint, never a live probe.
+                query = parse_qs(parsed.query)
+                name = query.get("endpoint", [None])[0]
+                if name is None:
+                    scoped = endpoints
+                else:
+                    scoped = [ep for ep in endpoints
+                              if ep["name"] == name]
+                    if not scoped:
+                        error = json.dumps(
+                            {"error": f"unknown endpoint {name!r}"}
+                        ).encode("utf-8")
+                        self.send_response(400)
+                        self.send_header("Content-Type",
+                                         "application/json")
+                        self.send_header("Content-Length",
+                                         str(len(error)))
+                        self.end_headers()
+                        self.wfile.write(error)
+                        return
+                payload = json.dumps(
+                    cert_expiry_report_payload(
+                        cert_expiry_snapshot(history, scoped))
                 ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
