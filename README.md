@@ -160,8 +160,9 @@ endpoint, and serves a small status dashboard over `http.server`.
   renders the same view as the dashboard — current status, how long
   the current outage has lasted, uptime
   24h/7d/30d, latency sparkline, latency p50 / p95 / p99 over the
-  last 24 hours, a Latency p95 alert column right after the
-  percentiles, and the Latency budget, Check every, and Retries
+  configured window (24 hours by default — see
+  `latency_p95_window_hours` below), a Latency p95 alert column
+  right after the percentiles, and the Latency budget, Check every, and Retries
   columns after Latency, and the Alert at / Cooldown
   columns next to the Fail streak, plus the Method, Headers, HTTP
   status, and Cert expires columns after the Cooldown column, and
@@ -278,7 +279,8 @@ endpoint, and serves a small status dashboard over `http.server`.
 - Prometheus metrics export: `GET /metrics` on the dashboard server
   emits the same live status in Prometheus text format — a per-endpoint
   up/down gauge, uptime ratios (all-time, 24h, 7d), a latency summary
-  with p50/p95/p99 plus sum and count over the last 24 hours, and
+  with p50/p95/p99 plus sum and count over the configured window
+  (24 hours by default — see `latency_p95_window_hours` below), and
   check totals by result — so a Prometheus server can scrape it.
 - TLS certificate expiry: every HTTPS check reads the peer
   certificate's expiry (one extra short TLS handshake — urllib
@@ -825,7 +827,14 @@ normally without it.
   breach alerts, and the static status page all read the
   windowed p95 over this many hours instead of the last 24, so a
   short-window view is consistent everywhere, not just in the
-  report and the endpoint. It is also the fallback window for
+  report and the endpoint. The same window also covers the
+  dashboard's and the static status page's Latency p50 / p95 /
+  p99 column, the `latency_percentiles` field in `GET
+  /api/status`, and the `healthcheck_latency_ms` summary in `GET
+  /metrics` (whose HELP line names the window it covers), so a
+  1-hour percentiles column reads as a 1-hour column everywhere
+  instead of disagreeing with the p95 alerts next to it. It is
+  also the fallback window for
   `--latency-p95-report` (when `--latency-p95-window-hours` is
   not given) and for `GET /api/latency-p95` (when `?window_hours`
   is not given); an explicit per-call window still wins. Must be
@@ -833,8 +842,9 @@ normally without it.
   string); fractions are allowed, e.g. `0.5` for the last half
   hour. A bad value is rejected at config load, and a SIGHUP
   reload picks up changes — the dashboard, `GET /api/status`,
-  and `GET /api/latency-p95` (its default) follow the new window
-  from the next check round, with no restart. The
+  `GET /metrics`, and `GET /api/latency-p95` (its default)
+  follow the new window from the next check round, with no
+  restart. The
   `--latency-p95-default-window-hours HOURS` flag sets or
   replaces it for the run, and the flag wins over the config
   file.
@@ -926,7 +936,8 @@ latency, the endpoint's latency budget (`max_latency_ms`, or `-`
 when it has none), the endpoint's own check interval
 (`check_interval_s`, or `-` when it uses the global interval),
 a latency p50 / p95 / p99 column (nearest-rank percentiles
-over the last 24 hours, `-` when no checks ran in that window), a Latency p95 alert column
+over the configured window — 24 hours by default, see
+`latency_p95_window_hours` below — `-` when no checks ran in that window), a Latency p95 alert column
 (`ALERT 812.3 > 400 ms` when that p95 crosses the endpoint's
 `latency_p95_threshold_ms`, with the time its breach alert fired
 appended when one went out, `p95 210.0 / 400 ms` when it is
@@ -999,7 +1010,9 @@ when the first attempt decided it, `1` when a first-attempt failure
 recovered on the retry — or `null` when never checked) and
 `retries_total` (retries spent across the recorded history),
 `latency_percentiles` (`{"p50", "p95", "p99"}` in ms over the
-last 24 hours, or `null` when no checks ran in that window),
+configured window — 24 hours by default, see
+`latency_p95_window_hours` below — or `null` when no checks ran
+in that window),
 `latency_p95_threshold_ms` (the p95 threshold in ms the
 endpoint's windowed p95 must stay within, or `null` when it has
 none) and `latency_p95_alert` (`true` when that p95 exceeds the
@@ -1081,8 +1094,9 @@ budget),
 (gauge, whole days until the endpoint's TLS certificate expires —
 negative when expired, omitted when no expiry was recorded),
 `healthcheck_latency_ms` (summary
-with `quantile="0.5" / "0.95" / "0.99"` in ms over the last 24 hours,
-plus `_sum` and `_count`), `healthcheck_checks_total` (counter,
+with `quantile="0.5" / "0.95" / "0.99"` in ms over the configured
+window (24 hours by default — see `latency_p95_window_hours`
+below), plus `_sum` and `_count`), `healthcheck_checks_total` (counter,
 split by `result="success"` / `"failure"`), and
 `healthcheck_incidents_total` (counter, total recorded incidents
 per endpoint — runs of consecutive confirmed-down checks — from
@@ -1970,6 +1984,29 @@ make test   # python3 -m unittest discover -s tests -v
   window from the next round, with no restart — done in 0.81.0.
 
 ## Changelog
+
+- **0.82.0** — Configured default window for the percentiles
+  column and metrics too: the same `latency_p95_window_hours`
+  (or `--latency-p95-default-window-hours HOURS`) now covers
+  the dashboard's and the static status page's Latency p50 /
+  p95 / p99 column, the `latency_percentiles` field in `GET
+  /api/status`, and the `healthcheck_latency_ms` summary in
+  `GET /metrics` — all threaded through the shared
+  `latency_percentiles_text` / `History.latency_summary`
+  helpers, so the percentiles column, the API, the metrics
+  export, and the p95-alert surfaces can never disagree about
+  which window the latencies cover. `GET /metrics` names the
+  window it covers in the summary's HELP line, and the live
+  server reads the window from the same shared dict as the
+  other surfaces, so a SIGHUP reload that changes the window
+  applies to the metrics from the next request with no restart.
+  This retires the 0.81.0 limitation that the percentiles
+  column and `GET /metrics` still read the last 24 hours.
+  Honest limits: the window only sees what the persisted
+  history kept (`history` checks per endpoint, so a window
+  wider than the retained history still only sees retained
+  checks); the uptime 24h/7d/30d and downtime windows are
+  unchanged and still fixed.
 
 - **0.81.0** — Configured default window for the p95 dashboard
   and digest: a top-level `latency_p95_window_hours` in the

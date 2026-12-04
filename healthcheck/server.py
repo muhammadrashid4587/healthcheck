@@ -198,18 +198,21 @@ def endpoint_cert_expiry_text(history, name, ep, now=None,
     return text
 
 
-def latency_percentiles_text(history, name, now=None):
+def latency_percentiles_text(history, name, now=None, window_hours=24):
     """Latency p50 / p95 / p99 for an endpoint, or "-".
 
-    Nearest-rank percentiles over the last 24 hours of recorded
-    latencies, from the same `History.latency_percentiles()` the
-    JSON API reports — "12.0 / 45.0 / 90.0 ms" — or "-" when the
-    endpoint has no recorded latencies in the window (never
-    checked, only skips / maintenance, or a remote snapshot that
-    carries no per-check records). Shared by the dashboard and
-    the static status page, so the two can never disagree.
+    Nearest-rank percentiles over the last `window_hours` hours of
+    recorded latencies (24 by default — the configured default
+    window, so the column agrees with the p95-alert surfaces),
+    from the same `History.latency_percentiles()` the JSON API
+    reports — "12.0 / 45.0 / 90.0 ms" — or "-" when the endpoint
+    has no recorded latencies in the window (never checked, only
+    skips / maintenance, or a remote snapshot that carries no
+    per-check records). Shared by the dashboard and the static
+    status page, so the two can never disagree.
     """
-    pct = history.latency_percentiles(name, now=now)
+    pct = history.latency_percentiles(name, seconds=window_hours * 3600,
+                                      now=now)
     if pct is None:
         return "-"
     return (f"{pct['p50']:.1f} / {pct['p95']:.1f} / "
@@ -440,8 +443,11 @@ def status_snapshot(history, endpoints, now=None,
     in ms the endpoint must answer within, or None when it has none
     — a check slower than the budget is DOWN, like any other failed
     check), "latency_percentiles" ({"p50", "p95", "p99"} in ms over
-    the last 24 hours, or None when there are no recorded latencies
-    in that window), "latency_p95_threshold_ms" (the p95 threshold
+    the configured window (`latency_p95_window_hours`, 24 hours
+    by default — the same window the dashboard's percentiles
+    column, the p95-alert surfaces, and `GET /metrics` read), or
+    None when there are no recorded latencies in that window),
+    "latency_p95_threshold_ms" (the p95 threshold
     in ms the endpoint's windowed p95 must stay within — measured
     over `latency_p95_window_hours` (24 by default), the configured
     default window — or None
@@ -647,7 +653,8 @@ def status_snapshot(history, endpoints, now=None,
                 "latency_p95_threshold_ms"),
             "latency_p95_alert": p95_state["alert"],
             "latency_p95_alerted_at": p95_alerted_at,
-            "latency_percentiles": history.latency_percentiles(name, now=now),
+            "latency_percentiles": history.latency_percentiles(
+                name, seconds=latency_p95_window_hours * 3600, now=now),
             "last_error": history.last_error(name),
             "check_interval_s": ep.get("check_interval_s"),
             "retries": (cur.get("retries", 0) if cur is not None
@@ -1129,11 +1136,16 @@ def _prom_label(value):
             .replace("\n", "\\n"))
 
 
-def render_metrics(history, endpoints, now=None):
+def render_metrics(history, endpoints, now=None,
+                   latency_p95_window_hours=24):
     """Prometheus text format for every endpoint.
 
     `now` pins the 24-hour / 7-day windows; it defaults to the
-    current time. Five metric families:
+    current time. `latency_p95_window_hours` is the window the
+    latency summary covers (24 hours by default — the configured
+    default window, so the summary agrees with the dashboard's
+    percentiles column and the p95-alert surfaces instead of
+    always reading the last 24 hours). Five metric families:
 
     - ``healthcheck_up`` (gauge): 1 when the endpoint is currently
       UP, 0 when DOWN. An endpoint that was never checked, is
@@ -1174,7 +1186,8 @@ def render_metrics(history, endpoints, now=None):
       only counts the part inside it, and an ongoing outage
       accrues to the request time.
     - ``healthcheck_latency_ms`` (summary): nearest-rank p50/p95/p99
-      in ms over the last 24 hours, plus ``_sum`` and ``_count``.
+      in ms over the configured window (`latency_p95_window_hours`,
+      24 hours by default), plus ``_sum`` and ``_count``.
       Skipped and maintenance checks never ran and are excluded;
       failed checks count. Omitted when there are no recorded
       latencies in the window.
@@ -1274,11 +1287,12 @@ def render_metrics(history, endpoints, now=None):
             lines.append(
                 f'healthcheck_downtime_seconds_{suffix}'
                 f'{{name="{_prom_label(ep["name"])}"}} {downtime}')
-    lines.append("# HELP healthcheck_latency_ms Check latency in ms over "
-                 "the last 24 hours.")
+    lines.append("# HELP healthcheck_latency_ms Check latency in ms "
+                 f"over the last {latency_p95_window_hours:g} hours.")
     lines.append("# TYPE healthcheck_latency_ms summary")
     for ep in endpoints:
-        summary = history.latency_summary(ep["name"], now=now)
+        summary = history.latency_summary(
+            ep["name"], seconds=latency_p95_window_hours * 3600, now=now)
         if summary is None:
             continue
         name = _prom_label(ep["name"])
@@ -1425,8 +1439,13 @@ def render_dashboard(history, endpoints, now=None,
     days ("1h 23m", "-" when the endpoint recorded no downtime in
     the window), from the same `endpoint_downtime_text` the static
     status page reads, so the two pages can never disagree. The
-    Latency p95 alert column right after the p50 / p95 / p99
-    column is the endpoint's p95 latency-alert state ("ALERT
+    The Latency p50 / p95 / p99 column is the nearest-rank
+    percentiles over `latency_p95_window_hours` (24 by default),
+    the configured default window — the same window the p95-alert
+    surfaces and `GET /metrics` read, so the column can never
+    disagree with them. The Latency p95 alert column right after
+    the p50 / p95 / p99 column is the endpoint's p95 latency-alert
+    state ("ALERT
     812.3 > 500 ms" when the windowed p95 crosses its
     `latency_p95_threshold_ms`, "p95 210.0 / 500 ms" when it is
     inside it, "-" when it has no threshold), from the same
@@ -1473,7 +1492,9 @@ def render_dashboard(history, endpoints, now=None,
         day = f"{up_24h:.1f}%" if up_24h is not None else "-"
         week = f"{up_7d:.1f}%" if up_7d is not None else "-"
         month = f"{up_30d:.1f}%" if up_30d is not None else "-"
-        pct_text = latency_percentiles_text(history, name, now=now)
+        pct_text = latency_percentiles_text(
+            history, name, now=now,
+            window_hours=latency_p95_window_hours)
         p95_alert_text = endpoint_latency_p95_alert_text(
             history, ep, now=now, latency_p95_alerts=latency_p95_alerts,
             window_hours=latency_p95_window_hours)
@@ -1781,7 +1802,10 @@ def make_handler(history, endpoints, status_page_sources=None,
                 self.wfile.write(payload)
                 return
             if self.path == "/metrics":
-                payload = render_metrics(history, endpoints).encode("utf-8")
+                payload = render_metrics(
+                    history, endpoints,
+                    latency_p95_window_hours=_resolve_p95_window(
+                        latency_p95_window)).encode("utf-8")
                 self.send_response(200)
                 self.send_header(
                     "Content-Type",

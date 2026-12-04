@@ -171,9 +171,9 @@ def _render_source(history, endpoints, generated, label=None,
     ones. `label` names the source in the page; None means the page
     has a single source, so no heading is added and the output is
     the same as before extra sources existed.
-    `latency_p95_window_hours` is the window the Latency p95 alert
-    column reads (24 by default — the configured default, so the
-    page agrees with the dashboard).
+    `latency_p95_window_hours` is the window the Latency p50 / p95 /
+    p99 column and the Latency p95 alert column read (24 by default
+    — the configured default, so the page agrees with the dashboard).
     """
     rows = []
     incident_sections = []
@@ -266,14 +266,15 @@ def _render_source(history, endpoints, generated, label=None,
         http_status = endpoint_http_status_text(ep, cur)
         cert_text = endpoint_cert_expiry_text(history, name, ep,
                                               now=generated)
-        # Latency p50 / p95 / p99 over the last 24 hours, from
+        # Latency p50 / p95 / p99 over the configured window, from
         # the same helper the dashboard reads, so the two pages
         # can never disagree — "-" when the endpoint has no
         # recorded latencies in the window (never checked, only
         # skips / maintenance) or is a remote source, whose
         # snapshot carries no per-check records.
-        pct_text = latency_percentiles_text(history, name,
-                                            now=generated)
+        pct_text = latency_percentiles_text(
+            history, name, now=generated,
+            window_hours=latency_p95_window_hours)
         # Latency p95 alert, right after the percentiles and before
         # the sparkline, in the same order as the dashboard — from
         # the same `endpoint_latency_p95_alert_text` the dashboard
@@ -446,9 +447,9 @@ def render_status_page(history, endpoints, now=None, extra_sources=None,
     the same page under its own labelled section, with its endpoints
     attributed to that source. With no extra sources the page is
     exactly the single-source page as before.
-    `latency_p95_window_hours` is the window the Latency p95 alert
-    column reads (24 by default — the configured default, so the
-    page agrees with the dashboard).
+    `latency_p95_window_hours` is the window the Latency p50 / p95 /
+    p99 column and the Latency p95 alert column read (24 by default
+    — the configured default, so the page agrees with the dashboard).
     """
     generated = time.time() if now is None else now
     if not extra_sources:
@@ -482,8 +483,8 @@ def write_status_page(history, endpoints, path, now=None,
     renames, so a reader never sees a half-written page. Returns
     the path written. `extra_sources` is passed through to
     `render_status_page` — see there. `latency_p95_window_hours`
-    is the window the Latency p95 alert column reads, passed
-    through the same way.
+    is the window the Latency p50 / p95 / p99 column and the
+    Latency p95 alert column read, passed through the same way.
     """
     page = render_status_page(history, endpoints, now=now,
                               extra_sources=extra_sources,
