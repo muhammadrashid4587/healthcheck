@@ -12,7 +12,8 @@ JSON — the same payload as `--sla-report --sla-format json`, for
 the current month unless `?month=YYYY-MM` names another. GET
 /api/latency-p95 returns the windowed p95 latency report as JSON —
 the same payload as `--latency-p95-report --latency-p95-format json`,
-with `?endpoint=NAME` to filter to one endpoint. GET
+with `?endpoint=NAME` to filter to one endpoint and
+`?window_hours=N` to look back N hours instead of the default 24. GET
 /api/uptime returns the rolling-window uptime summary as JSON:
 per endpoint, uptime % and total downtime over the last 24 hours,
 7 days, and 30 days, with the SLA target compared against the
@@ -37,6 +38,7 @@ import csv
 import html
 import io
 import json
+import math
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -196,22 +198,24 @@ def latency_percentiles_text(history, name, now=None):
             f"{pct['p99']:.1f} ms")
 
 
-def endpoint_latency_p95_alert(history, ep, now=None):
+def endpoint_latency_p95_alert(history, ep, now=None, window_hours=24):
     """The endpoint's p95 latency-alert state, or no alert.
 
     Returns {"alert", "p95_ms", "threshold_ms"}: the windowed p95
-    over the last 24 hours (the same `History.latency_percentiles`
-    the API reports and the dashboard's percentiles column reads),
-    the endpoint's `latency_p95_threshold_ms`, and whether the p95
-    exceeds the threshold. No threshold means no alert, ever; a
-    threshold with no recorded latencies in the window means no
-    alert either — no data is not a slowdown. The alert is
-    advisory: it never changes the endpoint's status, like a
-    cert-expiry warning or an SLA breach. Shared by the API and
-    the dashboard, so the two can never disagree.
+    over the last `window_hours` hours (24 by default, the same
+    `History.latency_percentiles` the API reports and the
+    dashboard's percentiles column reads), the endpoint's
+    `latency_p95_threshold_ms`, and whether the p95 exceeds the
+    threshold. No threshold means no alert, ever; a threshold
+    with no recorded latencies in the window means no alert
+    either — no data is not a slowdown. The alert is advisory:
+    it never changes the endpoint's status, like a cert-expiry
+    warning or an SLA breach. Shared by the API and the
+    dashboard, so the two can never disagree.
     """
     threshold = ep.get("latency_p95_threshold_ms")
-    pct = history.latency_percentiles(ep["name"], now=now)
+    pct = history.latency_percentiles(
+        ep["name"], seconds=window_hours * 3600, now=now)
     p95 = pct["p95"] if pct is not None else None
     return {
         "alert": (threshold is not None and p95 is not None
@@ -222,11 +226,13 @@ def endpoint_latency_p95_alert(history, ep, now=None):
 
 
 def endpoint_latency_p95_alert_text(history, ep, now=None,
-                                    latency_p95_alerts=None):
+                                    latency_p95_alerts=None,
+                                    window_hours=24):
     """The endpoint's p95 latency alert, or "-".
 
-    "ALERT 812.3 > 500 ms" when the windowed p95 over the last 24
-    hours exceeds the endpoint's `latency_p95_threshold_ms`;
+    "ALERT 812.3 > 500 ms" when the windowed p95 over the last
+    `window_hours` hours (24 by default) exceeds the endpoint's
+    `latency_p95_threshold_ms`;
     "p95 210.0 / 500 ms" when it has a threshold and the p95 is
     inside it; "500 ms (no data)" when it has a threshold but no
     recorded latencies in the window yet; "-" when it has no
@@ -238,7 +244,8 @@ def endpoint_latency_p95_alert_text(history, ep, now=None,
     static snapshot carries no alert records, so it shows just
     the alert.
     """
-    state = endpoint_latency_p95_alert(history, ep, now=now)
+    state = endpoint_latency_p95_alert(history, ep, now=now,
+                                       window_hours=window_hours)
     threshold = state["threshold_ms"]
     if threshold is None:
         return "-"
@@ -851,13 +858,16 @@ def cert_expiry_snapshot(history, endpoints, now=None):
     return {"generated_at": ref, "endpoints": rows}
 
 
-def latency_p95_snapshot(history, endpoints, now=None):
+def latency_p95_snapshot(history, endpoints, now=None, window_hours=24):
     """p95 latency alert state per endpoint, as a JSON-ready dict.
 
-    Returns {"generated_at": <epoch seconds>, "endpoints": [...]}
+    Returns {"generated_at": <epoch seconds>,
+    "window_hours": <hours the p95 looks back over>,
+    "endpoints": [...]}
     where each endpoint row has "name", "p95_ms" (the windowed p95
-    over the last 24 hours, or None when no latencies were recorded
-    in the window), "threshold_ms" (the endpoint's
+    over the last `window_hours` hours — 24 by default — or None
+    when no latencies were recorded in the window),
+    "threshold_ms" (the endpoint's
     `latency_p95_threshold_ms`, or None), "alert" (True when the
     p95 exceeds the threshold), and "text" — the same
     `endpoint_latency_p95_alert_text` the dashboard and the static
@@ -866,25 +876,27 @@ def latency_p95_snapshot(history, endpoints, now=None):
     "400 ms (no data)", "-"). Rows are sorted alerting first
     (worst overage first), then the rest in config order, so the
     endpoints that need attention are at the top. `now` pins the
-    24-hour window; it defaults to the current time.
+    window; it defaults to the current time.
     """
     ref = time.time() if now is None else now
     rows = []
     for ep in endpoints:
-        state = endpoint_latency_p95_alert(history, ep, now=ref)
+        state = endpoint_latency_p95_alert(history, ep, now=ref,
+                                           window_hours=window_hours)
         rows.append({
             "name": ep["name"],
             "p95_ms": state["p95_ms"],
             "threshold_ms": state["threshold_ms"],
             "alert": state["alert"],
             "text": endpoint_latency_p95_alert_text(
-                history, ep, now=ref),
+                history, ep, now=ref, window_hours=window_hours),
         })
     rows.sort(key=lambda row: (
         not row["alert"],
         -(row["p95_ms"] - row["threshold_ms"])
         if row["alert"] else 0))
-    return {"generated_at": ref, "endpoints": rows}
+    return {"generated_at": ref, "window_hours": window_hours,
+            "endpoints": rows}
 
 
 def render_cert_expiry_report(snapshot):
@@ -955,17 +967,20 @@ def render_latency_p95_report(snapshot):
     endpoint's threshold named — alerting first (worst overage
     first), so the endpoint that needs attention is at the top.
     The summary line counts alerting, within threshold, no data
-    (a threshold but no recorded latencies in the last 24 hours),
+    (a threshold but no recorded latencies in the window),
     and no threshold, so an operator can see the whole latency
     estate at a glance without opening the dashboard. The report
-    reads the recorded latencies for the last 24 hours: an
-    endpoint with no checks in the window shows no data — it
-    never probes live.
+    reads the recorded latencies for the window named on the
+    second line (`snapshot["window_hours"]`, 24 hours by
+    default): an endpoint with no checks in the window shows no
+    data — it never probes live.
     """
     lines = ["Latency p95 report (generated "
              + time.strftime("%Y-%m-%d %H:%M:%S",
                              time.localtime(snapshot["generated_at"]))
-             + ")"]
+             + ")",
+             "Window: last "
+             + f"{snapshot.get('window_hours', 24):g} hours"]
     counts = latency_p95_summary(snapshot)
     for row in snapshot["endpoints"]:
         threshold = row["threshold_ms"]
@@ -1019,12 +1034,14 @@ def render_latency_p95_report_csv(snapshot):
 
 def latency_p95_report_payload(snapshot):
     """The JSON payload for a latency-p95 report: the generation
-    time, one object per endpoint (the full snapshot row), and
-    the summary counts. Both the `--latency-p95-format json`
-    export and the live `GET /api/latency-p95` endpoint build on
-    this, so the two can never disagree."""
+    time, the lookback window in hours, one object per endpoint
+    (the full snapshot row), and the summary counts. Both the
+    `--latency-p95-format json` export and the live
+    `GET /api/latency-p95` endpoint build on this, so the two can
+    never disagree."""
     return {
         "generated_at": snapshot["generated_at"],
+        "window_hours": snapshot.get("window_hours", 24),
         "endpoints": snapshot["endpoints"],
         "summary": latency_p95_summary(snapshot),
     }
@@ -1611,6 +1628,9 @@ def make_handler(history, endpoints, status_page_sources=None,
                 # ?endpoint=NAME filters to one endpoint. An unknown
                 # name is a 400, not a 404: the path is right, the
                 # input is not — the same rule as GET /api/incidents.
+                # ?window_hours=N looks back N hours instead of the
+                # default 24; a bad window is a 400 the same way,
+                # like ?limit=N on GET /api/incidents.
                 query = parse_qs(parsed.query)
                 name = query.get("endpoint", [None])[0]
                 if name is None:
@@ -1630,9 +1650,35 @@ def make_handler(history, endpoints, status_page_sources=None,
                         self.end_headers()
                         self.wfile.write(error)
                         return
+                window_param = query.get("window_hours", [None])[0]
+                if window_param is None:
+                    window_hours = 24
+                else:
+                    try:
+                        window_hours = float(window_param)
+                        if (not math.isfinite(window_hours)
+                                or window_hours <= 0):
+                            raise ValueError(
+                                "window_hours must be a positive "
+                                "number of hours")
+                    except ValueError:
+                        error = json.dumps(
+                            {"error":
+                             f"invalid window_hours "
+                             f"{window_param!r}: must be a positive "
+                             "number of hours"}).encode("utf-8")
+                        self.send_response(400)
+                        self.send_header("Content-Type",
+                                         "application/json")
+                        self.send_header("Content-Length",
+                                         str(len(error)))
+                        self.end_headers()
+                        self.wfile.write(error)
+                        return
                 payload = json.dumps(
                     latency_p95_report_payload(
-                        latency_p95_snapshot(history, scoped))
+                        latency_p95_snapshot(history, scoped,
+                                             window_hours=window_hours))
                 ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")

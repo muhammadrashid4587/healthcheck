@@ -19,6 +19,7 @@ import argparse
 import dataclasses
 import json
 import logging
+import math
 import re
 import signal
 import threading
@@ -1985,7 +1986,8 @@ def main(argv=None):
                              "instead of printing it")
     parser.add_argument("--latency-p95-report", action="store_true",
                         help="print every endpoint's p95 latency over the "
-                             "last 24 hours against its "
+                             "lookback window (24 hours by default, see "
+                             "--latency-p95-window-hours) against its "
                              "latency_p95_threshold_ms from the persisted "
                              "history (alerting first, with a summary "
                              "line) and exit")
@@ -1999,6 +2001,12 @@ def main(argv=None):
     parser.add_argument("--latency-p95-out", default=None, metavar="PATH",
                         help="write the --latency-p95-report output to PATH "
                              "instead of printing it")
+    parser.add_argument("--latency-p95-window-hours", default=None,
+                        type=float, metavar="HOURS",
+                        help="look back HOURS for --latency-p95-report "
+                             "instead of the default 24; a positive number, "
+                             "fractions allowed (e.g. 0.5 for the last "
+                             "half hour)")
     args = parser.parse_args(argv)
     if args.status_page_source and not args.status_page:
         parser.error("--status-page-source needs --status-page")
@@ -2019,6 +2027,15 @@ def main(argv=None):
         parser.error("--latency-p95-out needs --latency-p95-report")
     if args.latency_p95_format != "text" and not args.latency_p95_report:
         parser.error("--latency-p95-format needs --latency-p95-report")
+    if args.latency_p95_window_hours is not None \
+            and not args.latency_p95_report:
+        parser.error("--latency-p95-window-hours needs "
+                     "--latency-p95-report")
+    if args.latency_p95_window_hours is not None and (
+            not math.isfinite(args.latency_p95_window_hours)
+            or args.latency_p95_window_hours <= 0):
+        parser.error("--latency-p95-window-hours must be a positive "
+                     "number of hours")
     cfg = load_config(args.config)
     try:
         apply_expect_status_overrides(cfg, args)
@@ -2119,7 +2136,12 @@ def main(argv=None):
     if args.latency_p95_report:
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
-        snapshot = latency_p95_snapshot(history, cfg.get("endpoints", []))
+        window_hours = (args.latency_p95_window_hours
+                        if args.latency_p95_window_hours is not None
+                        else 24)
+        snapshot = latency_p95_snapshot(
+            history, cfg.get("endpoints", []),
+            window_hours=window_hours)
         if args.latency_p95_format == "csv":
             output = render_latency_p95_report_csv(snapshot)
         elif args.latency_p95_format == "json":

@@ -56,7 +56,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   next run. `--latency-p95-report` prints every endpoint's
   windowed p95 against its threshold as plain text — alerting
   first (worst overage first), with a summary line (with
-  `--latency-p95-out PATH` to write it to a file instead) — so
+  `--latency-p95-out PATH` to write it to a file instead, and
+  `--latency-p95-window-hours N` to look back N hours instead
+  of the default 24 — a positive number, fractions allowed,
+  e.g. 0.5 for the last half hour) — so
   an operator can see the whole latency estate at a glance
   without opening the dashboard. `--latency-p95-format csv` /
   `json` exports the same rows as CSV or JSON instead (the CSV
@@ -67,7 +70,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   live, so a script can poll the p95 state instead of re-running
   the export, with `?endpoint=NAME` to filter to one endpoint
   (an unknown name is a 400 with a JSON error, like
-  `GET /api/incidents`). Shown as `ALERT 812.3 > 400 ms` in the
+  `GET /api/incidents`) and `?window_hours=N` to look back N
+  hours instead of the default 24 (a bad window is a 400 with a
+  JSON error the same way, like `?limit=N` on `GET
+  /api/incidents`). The payload names the window it covers
+  (`window_hours`), so a script can tell a 1-hour p95 from a
+  24-hour one. Shown as `ALERT 812.3 > 400 ms` in the
   dashboard's Latency p95 alert column (with the time the alert
   fired appended) and as `latency_p95_alert: true` in `GET
   /api/status`. Set in the config file or with
@@ -309,7 +317,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   JSON — the same payload as `--latency-p95-report
   --latency-p95-format json` — so a script can poll the live
   p95 state instead of re-running the export, with
-  `?endpoint=NAME` to filter to one endpoint.
+  `?endpoint=NAME` to filter to one endpoint and
+  `?window_hours=N` to look back N hours instead of the default
+  24 (a bad window is a 400 with a JSON error, like an unknown
+  endpoint). The payload names the window it covers
+  (`window_hours`), so a script can tell a 1-hour p95 from a
+  24-hour one.
 - SLA reporting: an endpoint can declare an `sla_target` (e.g.
   99.9); `python3 -m healthcheck.cli --config config.json
   --sla-report 2026-11` prints that calendar month's uptime per
@@ -1907,8 +1920,45 @@ make test   # python3 -m unittest discover -s tests -v
   JSON error, like `GET /api/incidents`. It reuses the export's
   payload builder, so the endpoint and `--latency-p95-format
   json` can never disagree — done in 0.79.0.
+- [x] Configurable lookback window for the p95 report:
+  `?window_hours=N` on `GET /api/latency-p95` and
+  `--latency-p95-window-hours N` for `--latency-p95-report` —
+  both ride on the same shared `latency_p95_snapshot` (and
+  `latency_p95_report_payload`), so the endpoint, the one-shot
+  report, and the JSON export can never disagree about which
+  window the p95 covers; the payload names the window
+  (`window_hours`), and the text report prints it on its own
+  line. A bad window is a 400 with a JSON error on the
+  endpoint (like `?limit=N` on `GET /api/incidents`) and a
+  usage error from the flag — done in 0.80.0.
 
 ## Changelog
+
+- **0.80.0** — Configurable lookback window for the p95 report:
+  `?window_hours=N` on `GET /api/latency-p95` and a matching
+  `--latency-p95-window-hours N` flag for
+  `--latency-p95-report`, so an operator can ask about the last
+  hour (or the last half hour — fractions allowed) instead of
+  only the last day. Both ride on the same shared
+  `latency_p95_snapshot` / `latency_p95_report_payload` the
+  dashboard and the digest read, so the endpoint, the report,
+  and the export can never disagree about which window the p95
+  covers; the payload carries `window_hours`, and the text
+  report prints it on its own line. A bad window — not a
+  number, zero, negative, `nan`, or infinite — is a 400 with a
+  JSON error on the endpoint (the same style as the
+  unknown-endpoint case) and a usage error from the flag, which
+  also refuses to run without `--latency-p95-report`. Honest
+  limits: the window only sees what the persisted history kept
+  (`history` checks per endpoint, so a window wider than the
+  retained history still only sees retained checks), and the
+  dashboard, the digest, and the live p95 alerts still use the
+  24-hour window — only the endpoint and the one-shot report
+  take a window. Next: the roadmap is exhausted again; the
+  natural next item is a configured default window for the
+  dashboard and the digest, so a short-window view is
+  consistent everywhere, not just in the report and the
+  endpoint.
 
 - **0.79.0** — Latency-p95 report over HTTP: `GET
   /api/latency-p95` on the dashboard server serves the same
