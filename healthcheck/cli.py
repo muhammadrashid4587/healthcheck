@@ -45,6 +45,9 @@ from .server import (cert_expiry_snapshot, latency_p95_snapshot,
                      render_downtime_report, render_latency_p95_report,
                      render_latency_p95_report_csv,
                      render_latency_p95_report_json,
+                     render_latency_p99_report,
+                     render_latency_p99_report_csv,
+                     render_latency_p99_report_json,
                      render_uptime_report,
                      serve, sla_snapshot, uptime_snapshot)
 from .sla import (breaches, monthly_detail, monthly_uptime, parse_month,
@@ -2331,6 +2334,33 @@ def main(argv=None):
                              "override too; a positive number, "
                              "fractions allowed (e.g. 0.5 for the last "
                              "half hour)")
+    parser.add_argument("--latency-p99-report", action="store_true",
+                        help="print every endpoint's p99 latency over "
+                             "its lookback window (the configured "
+                             "default, 24 hours unless the config or "
+                             "an endpoint override says otherwise — "
+                             "see --latency-p99-window-hours) against its "
+                             "latency_p99_threshold_ms from the persisted "
+                             "history (alerting first, with a summary "
+                             "line) and exit")
+    parser.add_argument("--latency-p99-format", default="text",
+                        choices=["text", "csv", "json"],
+                        help="format for --latency-p99-report: plain text "
+                             "(default), CSV, or JSON — the CSV and JSON "
+                             "exports carry the same rows as the text "
+                             "report, plus the p99, threshold, and overage "
+                             "as numbers")
+    parser.add_argument("--latency-p99-out", default=None, metavar="PATH",
+                        help="write the --latency-p99-report output to PATH "
+                             "instead of printing it")
+    parser.add_argument("--latency-p99-window-hours", default=None,
+                        type=float, metavar="HOURS",
+                        help="look back HOURS for --latency-p99-report "
+                             "instead of the default 24 — wins over a "
+                             "per-endpoint latency_p95_window_hours "
+                             "override too; a positive number, "
+                             "fractions allowed (e.g. 0.5 for the last "
+                             "half hour)")
     parser.add_argument("--latency-p95-default-window-hours", default=None,
                         type=float, metavar="HOURS",
                         help="default lookback window in hours for the "
@@ -2367,6 +2397,19 @@ def main(argv=None):
             not math.isfinite(args.latency_p95_window_hours)
             or args.latency_p95_window_hours <= 0):
         parser.error("--latency-p95-window-hours must be a positive "
+                     "number of hours")
+    if args.latency_p99_out and not args.latency_p99_report:
+        parser.error("--latency-p99-out needs --latency-p99-report")
+    if args.latency_p99_format != "text" and not args.latency_p99_report:
+        parser.error("--latency-p99-format needs --latency-p99-report")
+    if args.latency_p99_window_hours is not None \
+            and not args.latency_p99_report:
+        parser.error("--latency-p99-window-hours needs "
+                     "--latency-p99-report")
+    if args.latency_p99_window_hours is not None and (
+            not math.isfinite(args.latency_p99_window_hours)
+            or args.latency_p99_window_hours <= 0):
+        parser.error("--latency-p99-window-hours must be a positive "
                      "number of hours")
     if args.latency_p95_default_window_hours is not None and (
             not math.isfinite(args.latency_p95_default_window_hours)
@@ -2496,6 +2539,36 @@ def main(argv=None):
             output = render_latency_p95_report(snapshot)
         if args.latency_p95_out:
             with open(args.latency_p95_out, "w", encoding="utf-8") as fh:
+                fh.write(output)
+        else:
+            print(output, end="")
+        return 0
+    if args.latency_p99_report:
+        path = history_path(cfg, args)
+        history = load_history(path, maxlen=cfg.get("history", 100))
+        # A window on the flag wins — over the default and over
+        # any per-endpoint override; otherwise the report reads
+        # the configured default (24 unless the config or the
+        # --latency-p95-default-window-hours flag says otherwise)
+        # with each endpoint's own override applied, so the
+        # one-shot report agrees with the dashboard. The p99 is
+        # judged over the same window as the p95, so the two
+        # reports can never disagree about the window either.
+        window_hours = (args.latency_p99_window_hours
+                        if args.latency_p99_window_hours is not None
+                        else latency_p95_window_hours(cfg, args))
+        snapshot = latency_p99_snapshot(
+            history, cfg.get("endpoints", []),
+            window_hours=window_hours,
+            uniform_window_hours=args.latency_p99_window_hours)
+        if args.latency_p99_format == "csv":
+            output = render_latency_p99_report_csv(snapshot)
+        elif args.latency_p99_format == "json":
+            output = render_latency_p99_report_json(snapshot)
+        else:
+            output = render_latency_p99_report(snapshot)
+        if args.latency_p99_out:
+            with open(args.latency_p99_out, "w", encoding="utf-8") as fh:
                 fh.write(output)
         else:
             print(output, end="")

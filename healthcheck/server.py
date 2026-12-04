@@ -1305,6 +1305,121 @@ def render_latency_p95_report_json(snapshot):
                       indent=2) + "\n"
 
 
+def render_latency_p99_report(snapshot):
+    """Render a latency-p99 snapshot as plain text.
+
+    The p99 twin of `render_latency_p95_report`: one line per
+    endpoint — the same text the dashboard's Latency p99 alert
+    column shows ("ALERT 2012.3 > 1500 ms",
+    "p99 210.0 / 1500 ms", "1500 ms (no data)", "-"), with the
+    endpoint's threshold named — alerting first (worst overage
+    first), so the endpoint that needs attention is at the top.
+    The summary line counts alerting, within threshold, no data
+    (a threshold but no recorded latencies in the window),
+    and no threshold, so an operator can see the whole tail
+    latency estate at a glance without opening the dashboard.
+    The report reads the recorded latencies for the window named
+    on the second line (`snapshot["window_hours"]`, 24 hours by
+    default): an endpoint with no checks in the window shows no
+    data — it never probes live.
+    """
+    lines = ["Latency p99 report (generated "
+             + time.strftime("%Y-%m-%d %H:%M:%S",
+                             time.localtime(snapshot["generated_at"]))
+             + ")",
+             "Window: last "
+             + f"{snapshot.get('window_hours', 24):g} hours"]
+    counts = latency_p99_summary(snapshot)
+    for row in snapshot["endpoints"]:
+        threshold = row["threshold_ms"]
+        # An endpoint with its own window says so on its line —
+        # the header names the default window, so a row judged
+        # over a different one must not read as if it were the
+        # default.
+        window_note = ""
+        row_window = row.get("window_hours")
+        if row_window is not None \
+                and row_window != snapshot.get("window_hours", 24):
+            window_note = f" (window {row_window:g}h)"
+        if threshold is None:
+            lines.append(f"  {row['name']}: - (no threshold)"
+                         f"{window_note}")
+        else:
+            lines.append(f"  {row['name']}: {row['text']} "
+                         f"(threshold {threshold:g} ms)"
+                         f"{window_note}")
+    lines.append(f"  Summary: {counts['alerting']} alerting, "
+                 f"{counts['within_threshold']} within "
+                 f"threshold, {counts['no_data']} no data, "
+                 f"{counts['no_threshold']} no threshold")
+    return "\n".join(lines) + "\n"
+
+
+def render_latency_p99_report_csv(snapshot):
+    """Render a latency-p99 snapshot as CSV, one row per endpoint.
+
+    The p99 twin of `render_latency_p95_report_csv`. Columns:
+    generated_at, endpoint, window_hours, p99_ms,
+    threshold_ms, overage_ms, alert, text. `window_hours` is the
+    window the snapshot covers (the configured default, or the
+    window the report was asked for); `p99_ms` is the windowed
+    p99 over that window; `overage_ms` is how far the p99 sits
+    above its threshold, rounded to one decimal like the
+    dashboard's display, present only while the endpoint is
+    alerting (like the SLA export's shortfall, which only exists
+    for a breach); missing values (no data, no threshold) are
+    empty fields. Rows are in the same alerting-first order as the
+    text report, from the same shared snapshot, so the export
+    can never disagree with it.
+    """
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["generated_at", "endpoint", "window_hours",
+                     "p99_ms", "threshold_ms", "overage_ms", "alert",
+                     "text"])
+    generated = time.strftime(
+        "%Y-%m-%d %H:%M:%S",
+        time.localtime(snapshot["generated_at"]))
+    for row in snapshot["endpoints"]:
+        p99 = row["p99_ms"]
+        threshold = row["threshold_ms"]
+        writer.writerow([
+            generated, row["name"],
+            row.get("window_hours",
+                    snapshot.get("window_hours", 24)),
+            "" if p99 is None else p99,
+            "" if threshold is None else threshold,
+            ("" if not row["alert"]
+             else round(p99 - threshold, 1)),
+            str(row["alert"]).lower(),
+            row["text"],
+        ])
+    return out.getvalue()
+
+
+def latency_p99_report_payload(snapshot):
+    """The JSON payload for a latency-p99 report: the generation
+    time, the lookback window in hours, one object per endpoint
+    (the full snapshot row), and the summary counts. The p99 twin
+    of `latency_p95_report_payload`, so the `--latency-p99-format
+    json` export and any later live endpoint built on it can
+    never disagree."""
+    return {
+        "generated_at": snapshot["generated_at"],
+        "window_hours": snapshot.get("window_hours", 24),
+        "endpoints": snapshot["endpoints"],
+        "summary": latency_p99_summary(snapshot),
+    }
+
+
+def render_latency_p99_report_json(snapshot):
+    """Render a latency-p99 snapshot as JSON: the generation time,
+    one object per endpoint (the full snapshot row), and the
+    summary counts."""
+    return json.dumps(latency_p99_report_payload(snapshot),
+                      indent=2) + "\n"
+
+
 def incidents_snapshot(history, endpoints, limit=5, name=None, now=None):
     """Recent incidents per endpoint as a JSON-ready dict, built
     from the same `History.recent_incidents()` the dashboard, the

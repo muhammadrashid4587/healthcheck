@@ -110,6 +110,19 @@ endpoint, and serves a small status dashboard over `http.server`.
   as a `healthcheck_latency_p99_alert` gauge (1 when breaching,
   0 when inside) in `GET /metrics`, as its own section in the
   digest, and as a column on the static status page.
+  `--latency-p99-report` prints every endpoint's windowed p99
+  against its threshold as plain text — alerting first (worst
+  overage first), with a summary line (with `--latency-p99-out
+  PATH` to write it to a file instead, and
+  `--latency-p99-window-hours N` to look back N hours instead
+  of the configured default window — an explicit per-call window
+  wins over a per-endpoint override too) — so an operator can
+  see the whole tail-latency estate at a glance without opening
+  the dashboard. `--latency-p99-format csv` / `json` exports the
+  same rows as CSV or JSON instead (the CSV adds the window, the
+  p99, threshold, and overage as numbers; the JSON adds the full
+  snapshot rows plus the summary counts), so the report can go
+  into a spreadsheet or a script.
   `--latency-p99-alert` fires the same alerts once from the
   command line and exits, for a cron job or a manual check — a
   fresh process carries no record of an earlier crossing, so a
@@ -2117,8 +2130,55 @@ make test   # python3 -m unittest discover -s tests -v
   rejected at config load and is a usage error from the flag,
   and a SIGHUP reload picks up a changed threshold from the
   next round, with no restart — done in 0.84.0.
+- [x] `--latency-p99-report` one-shot report: print every
+  endpoint's windowed p99 latency against its
+  `latency_p99_threshold_ms` from the persisted history — the
+  same text the dashboard's Latency p99 alert column shows
+  (`ALERT 2012.3 > 1500 ms`, `p99 210.0 / 1500 ms`,
+  `1500 ms (no data)`, `-`), with the endpoint's threshold
+  named — from the same shared `latency_p99_snapshot` the
+  dashboard and the digest read, so the report can never
+  disagree with them. The same shape as `--latency-p95-report`
+  (with `--latency-p99-out PATH` to write it to a file, and
+  `--latency-p99-window-hours N` to look back N hours instead
+  of the configured default window — an explicit per-call
+  window wins over a per-endpoint override too), so an operator
+  can see the whole tail-latency estate at a glance without
+  opening the dashboard. Alerting first, worst overage first,
+  with a summary line counting alerting, within threshold, no
+  data, and no threshold. `--latency-p99-format csv` / `json`
+  exports the same rows as CSV or JSON instead (the CSV adds
+  the window, the p99, threshold, and overage as numbers; the
+  JSON adds the full snapshot rows plus the summary counts) —
+  done in 0.85.0.
 
 ## Changelog
+
+- **0.85.0** — `--latency-p99-report` one-shot report (text /
+  CSV / JSON) mirroring `--latency-p95-report`: print every
+  endpoint's windowed p99 latency over the configured window
+  against its `latency_p99_threshold_ms` from the persisted
+  history — alerting first (worst overage first), with a summary
+  line — from the same shared `latency_p99_snapshot` the
+  dashboard and the digest read, so the report can never
+  disagree with them. `--latency-p99-format csv` / `json`
+  exports the same rows as CSV or JSON (the CSV carries the
+  window, the p99, threshold, and overage as numbers; the JSON
+  carries the full snapshot rows plus the summary counts), with
+  `--latency-p99-out PATH` to write it to a file instead, and
+  `--latency-p99-window-hours N` to look back N hours instead
+  of the configured default window — an explicit per-call window
+  wins over a per-endpoint override too, like the p95 report's.
+  A bad window is a usage error from the flag, like the p95
+  report's. Honest limits: the p99 only sees what the persisted
+  history kept (`history` checks per endpoint, so a thin history
+  makes the p99 jumpy — with few checks the p99 is just the
+  slowest one); there is no `GET /api/latency-p99` yet, so the
+  live view of the p99 estate is the dashboard and `GET
+  /api/status`, not a pollable endpoint. Next: a `GET
+  /api/latency-p99` live endpoint mirroring `GET
+  /api/latency-p95`, so a script can poll the p99 state instead
+  of re-running the export.
 
 - **0.84.0** — Per-endpoint `latency_p99_threshold_ms` alert
   threshold, alongside the p95 one: an endpoint can set the tail
