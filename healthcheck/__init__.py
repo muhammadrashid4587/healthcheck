@@ -16,7 +16,7 @@ alert per crossing, and the alert shows on the dashboard and in
 GET /api/status — advisory only, it stays UP.
 """
 
-__version__ = "0.77.0"
+__version__ = "0.78.0"
 
 from .alerts import (CertExpiryAlerter, LatencyP95Alerter, SlaBreachAlerter,
                      WebhookAlerter, alert_payload,
@@ -71,9 +71,12 @@ from .server import (cert_expiry_snapshot, endpoint_cert_expiry_text,
                      endpoint_check_interval_text, endpoint_method_text,
                      endpoint_retries_text,
                      format_duration, incidents_snapshot,
-                     latency_p95_snapshot, latency_sparkline,
+                     latency_p95_report_payload, latency_p95_snapshot,
+                     latency_p95_summary, latency_sparkline,
                      render_cert_expiry_report,
                      render_downtime_report, render_latency_p95_report,
+                     render_latency_p95_report_csv,
+                     render_latency_p95_report_json,
                      render_metrics, sla_snapshot,
                      status_snapshot, uptime_snapshot)
 from .sla import (breaches, monthly_detail, monthly_uptime, parse_month,
@@ -135,7 +138,9 @@ __all__ = [
     "install_reload_handler",
     "load_status_page_source",
     "latency_p95_breach_payload",
+    "latency_p95_report_payload",
     "latency_p95_snapshot",
+    "latency_p95_summary",
     "maintenance_result",
     "make_cert_alerter",
     "make_latency_p95_alerter",
@@ -158,6 +163,8 @@ __all__ = [
     "render_cert_expiry_report",
     "render_downtime_report",
     "render_latency_p95_report",
+    "render_latency_p95_report_csv",
+    "render_latency_p95_report_json",
     "render_incidents_report",
     "render_incidents_report_csv",
     "render_incidents_report_json",

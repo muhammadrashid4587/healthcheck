@@ -40,6 +40,8 @@ from .remote import fetch_remote_status
 from .server import (cert_expiry_snapshot, latency_p95_snapshot,
                      render_cert_expiry_report,
                      render_downtime_report, render_latency_p95_report,
+                     render_latency_p95_report_csv,
+                     render_latency_p95_report_json,
                      render_uptime_report,
                      serve, sla_snapshot, uptime_snapshot)
 from .sla import (breaches, monthly_detail, monthly_uptime, parse_month,
@@ -1987,6 +1989,13 @@ def main(argv=None):
                              "latency_p95_threshold_ms from the persisted "
                              "history (alerting first, with a summary "
                              "line) and exit")
+    parser.add_argument("--latency-p95-format", default="text",
+                        choices=["text", "csv", "json"],
+                        help="format for --latency-p95-report: plain text "
+                             "(default), CSV, or JSON — the CSV and JSON "
+                             "exports carry the same rows as the text "
+                             "report, plus the p95, threshold, and overage "
+                             "as numbers")
     parser.add_argument("--latency-p95-out", default=None, metavar="PATH",
                         help="write the --latency-p95-report output to PATH "
                              "instead of printing it")
@@ -2008,6 +2017,8 @@ def main(argv=None):
         parser.error("--cert-expiry-out needs --cert-expiry-report")
     if args.latency_p95_out and not args.latency_p95_report:
         parser.error("--latency-p95-out needs --latency-p95-report")
+    if args.latency_p95_format != "text" and not args.latency_p95_report:
+        parser.error("--latency-p95-format needs --latency-p95-report")
     cfg = load_config(args.config)
     try:
         apply_expect_status_overrides(cfg, args)
@@ -2109,7 +2120,12 @@ def main(argv=None):
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
         snapshot = latency_p95_snapshot(history, cfg.get("endpoints", []))
-        output = render_latency_p95_report(snapshot)
+        if args.latency_p95_format == "csv":
+            output = render_latency_p95_report_csv(snapshot)
+        elif args.latency_p95_format == "json":
+            output = render_latency_p95_report_json(snapshot)
+        else:
+            output = render_latency_p95_report(snapshot)
         if args.latency_p95_out:
             with open(args.latency_p95_out, "w", encoding="utf-8") as fh:
                 fh.write(output)

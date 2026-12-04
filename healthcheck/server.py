@@ -30,7 +30,9 @@ in the Maintenance column. Anything else 404s.
 
 from __future__ import annotations
 
+import csv
 import html
+import io
 import json
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -922,6 +924,25 @@ def render_cert_expiry_report(snapshot):
     return "\n".join(lines) + "\n"
 
 
+def latency_p95_summary(snapshot):
+    """Summary counts for a latency-p95 snapshot: alerting, within
+    threshold, no data (a threshold but no recorded latencies in
+    the last 24 hours), and no threshold. The text, CSV, and JSON
+    renderers all read this, so the counts can never disagree."""
+    alerting = within = no_data = no_threshold = 0
+    for row in snapshot["endpoints"]:
+        if row["threshold_ms"] is None:
+            no_threshold += 1
+        elif row["alert"]:
+            alerting += 1
+        elif row["p95_ms"] is None:
+            no_data += 1
+        else:
+            within += 1
+    return {"alerting": alerting, "within_threshold": within,
+            "no_data": no_data, "no_threshold": no_threshold}
+
+
 def render_latency_p95_report(snapshot):
     """Render a latency-p95 snapshot as plain text.
 
@@ -942,25 +963,76 @@ def render_latency_p95_report(snapshot):
              + time.strftime("%Y-%m-%d %H:%M:%S",
                              time.localtime(snapshot["generated_at"]))
              + ")"]
-    alerting = within = no_data = no_threshold = 0
+    counts = latency_p95_summary(snapshot)
     for row in snapshot["endpoints"]:
         threshold = row["threshold_ms"]
         if threshold is None:
-            no_threshold += 1
             lines.append(f"  {row['name']}: - (no threshold)")
         else:
-            if row["alert"]:
-                alerting += 1
-            elif row["p95_ms"] is None:
-                no_data += 1
-            else:
-                within += 1
             lines.append(f"  {row['name']}: {row['text']} "
                          f"(threshold {threshold:g} ms)")
-    lines.append(f"  Summary: {alerting} alerting, {within} within "
-                 f"threshold, {no_data} no data, "
-                 f"{no_threshold} no threshold")
+    lines.append(f"  Summary: {counts['alerting']} alerting, "
+                 f"{counts['within_threshold']} within "
+                 f"threshold, {counts['no_data']} no data, "
+                 f"{counts['no_threshold']} no threshold")
     return "\n".join(lines) + "\n"
+
+
+def render_latency_p95_report_csv(snapshot):
+    """Render a latency-p95 snapshot as CSV, one row per endpoint.
+
+    Columns: generated_at, endpoint, p95_ms, threshold_ms,
+    overage_ms, alert, text. `p95_ms` is the windowed p95 over
+    the last 24 hours; `overage_ms` is how far the p95 sits above
+    its threshold, rounded to one decimal like the dashboard's
+    display, present only while the endpoint is alerting
+    (like the SLA export's shortfall, which only exists for a
+    breach); missing values (no data, no threshold) are empty
+    fields. Rows are in the same alerting-first order as the
+    text report, from the same shared snapshot, so the export
+    can never disagree with it.
+    """
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["generated_at", "endpoint", "p95_ms",
+                     "threshold_ms", "overage_ms", "alert", "text"])
+    generated = time.strftime(
+        "%Y-%m-%d %H:%M:%S",
+        time.localtime(snapshot["generated_at"]))
+    for row in snapshot["endpoints"]:
+        p95 = row["p95_ms"]
+        threshold = row["threshold_ms"]
+        writer.writerow([
+            generated, row["name"],
+            "" if p95 is None else p95,
+            "" if threshold is None else threshold,
+            ("" if not row["alert"]
+             else round(p95 - threshold, 1)),
+            str(row["alert"]).lower(),
+            row["text"],
+        ])
+    return out.getvalue()
+
+
+def latency_p95_report_payload(snapshot):
+    """The JSON payload for a latency-p95 report: the generation
+    time, one object per endpoint (the full snapshot row), and
+    the summary counts. Both the `--latency-p95-format json`
+    export and any future live endpoint build on this, so the
+    two can never disagree."""
+    return {
+        "generated_at": snapshot["generated_at"],
+        "endpoints": snapshot["endpoints"],
+        "summary": latency_p95_summary(snapshot),
+    }
+
+
+def render_latency_p95_report_json(snapshot):
+    """Render a latency-p95 snapshot as JSON: the generation time,
+    one object per endpoint (the full snapshot row), and the
+    summary counts."""
+    return json.dumps(latency_p95_report_payload(snapshot),
+                      indent=2) + "\n"
 
 
 def incidents_snapshot(history, endpoints, limit=5, name=None, now=None):

@@ -58,7 +58,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   first (worst overage first), with a summary line (with
   `--latency-p95-out PATH` to write it to a file instead) — so
   an operator can see the whole latency estate at a glance
-  without opening the dashboard. Shown as `ALERT 812.3 > 400 ms` in the
+  without opening the dashboard. `--latency-p95-format csv` /
+  `json` exports the same rows as CSV or JSON instead (the CSV
+  adds the p95, threshold, and overage as numbers; the JSON
+  adds the full snapshot rows plus the summary counts), so the
+  report can go into a spreadsheet or a script. Shown as `ALERT 812.3 > 400 ms` in the
   dashboard's Latency p95 alert column (with the time the alert
   fired appended) and as `latency_p95_alert: true` in `GET
   /api/status`. Set in the config file or with
@@ -1872,8 +1876,42 @@ make test   # python3 -m unittest discover -s tests -v
   opening the dashboard. Alerting first, worst overage first,
   with a summary line counting alerting, within threshold, no
   data, and no threshold — done in 0.77.0.
+- [x] CSV/JSON export for `--latency-p95-report`: the same rows
+  as the text report — from the same shared
+  `latency_p95_snapshot` the dashboard and the digest read, so
+  the export can never disagree with them — as CSV
+  (`--latency-p95-format csv`: one row per endpoint, with the
+  p95, threshold, and overage as numbers, the overage present
+  only while the endpoint is alerting, like the SLA export's
+  shortfall) or JSON (`--latency-p95-format json`: the full
+  snapshot rows plus the summary counts), with
+  `--latency-p95-out PATH` to write it to a file — done in
+  0.78.0.
 
 ## Changelog
+
+- **0.78.0** — CSV/JSON export for `--latency-p95-report`: the
+  flag gains `--latency-p95-format csv` / `json`, exporting the
+  same rows as the text report — from the same shared
+  `latency_p95_snapshot` the dashboard and the digest read, so
+  the export can never disagree with them. The CSV has one row
+  per endpoint (`generated_at, endpoint, p95_ms, threshold_ms,
+  overage_ms, alert, text`), with the overage (p95 minus
+  threshold, rounded to one decimal like the dashboard's
+  display) present only while the endpoint is alerting, and
+  missing values as empty fields; the JSON carries the full
+  snapshot rows plus the summary counts (`alerting`,
+  `within_threshold`, `no_data`, `no_threshold`), and all three
+  formats share one `latency_p95_summary` helper, so their
+  counts can never disagree either. Works with
+  `--latency-p95-out PATH` to write the export to a file, and
+  `--latency-p95-format` without the report flag is rejected,
+  like `--sla-format`. Honest limit: the export reads the
+  recorded latencies for the last 24 hours — an endpoint with
+  no checks in the window shows no data; it never probes live.
+  Next: the roadmap is exhausted again; the natural next item
+  is a live `GET /api/latency-p95` endpoint serving the same
+  JSON payload, like `GET /api/sla` does for the SLA report.
 
 - **0.77.0** — `--latency-p95-report` one-shot text report: the
   flag prints every endpoint's windowed p95 over the last 24
