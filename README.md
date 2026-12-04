@@ -2273,8 +2273,36 @@ make test   # python3 -m unittest discover -s tests -v
   It reuses the shared `uptime_report_payload` the JSON export
   reads, so the endpoint, the CLI export, the text report, and
   the dashboard can never disagree — done in 0.92.0.
+- [x] `--endpoint NAME` filter for the one-shot
+  `--uptime-report`: the same rolling-window uptime summary
+  as text, CSV, or JSON, filtered to one endpoint, so a
+  script or an operator can scope the report to one endpoint
+  the same way the live endpoint now can. An unknown name is
+  a usage error (exit 2) naming the name, like `--incidents`.
+  It scopes the shared `uptime_snapshot` the report builds
+  on, so the text report, the CSV, and the JSON — built on
+  the shared `uptime_report_payload` — all agree with each
+  other and with the filtered live endpoint — done in 0.93.0.
 
 ## Changelog
+
+- **0.93.0** — `--endpoint NAME` filter for the one-shot
+  `--uptime-report`: the text, CSV, and JSON reports scoped
+  to one endpoint — an unknown name is a usage error (exit
+  2) naming the name, like `--incidents` — reusing the
+  existing `--endpoint` flag, so `--endpoint` without
+  `--incidents` or `--uptime-report` is still a usage error.
+  It scopes the shared `uptime_snapshot` the report builds
+  on, so the text report, the CSV, and the JSON — built on
+  the shared `uptime_report_payload` — all agree with each
+  other and with the filtered live endpoint, verified by a
+  live-server smoke test that compares the filtered CLI JSON
+  against `GET /api/uptime?endpoint=NAME`. Honest limits:
+  the report reads the recorded history — an outage still
+  open at the last recorded check accrues downtime to the
+  report time; it never probes live. Next: an `--endpoint
+  NAME` filter for the one-shot `--downtime-report`, so the
+  downtime export can be scoped the same way.
 
 - **0.92.0** — `?endpoint=NAME` filter for `GET /api/uptime`:
   the rolling-window uptime summary as JSON, filtered to one
