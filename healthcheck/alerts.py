@@ -15,7 +15,7 @@ import urllib.request
 
 from .checker import (DEFAULT_CERT_EXPIRY_WARN_DAYS, cert_expiring_soon,
                       cert_expiry_days)
-from .server import endpoint_latency_p95_alert
+from .server import endpoint_latency_p95_alert, endpoint_p95_window_hours
 from .sla import breaches, sla_report
 
 log = logging.getLogger("healthcheck.alerts")
@@ -452,9 +452,11 @@ def latency_p95_breach_payload(name, p95_ms, threshold_ms, checked_at,
     windowed p95 crossed its `latency_p95_threshold_ms`.
 
     The payload carries the p95 that crossed, the threshold it
-    crossed, and the window it was measured over (the configured
-    default window — 24 hours unless `latency_p95_window_hours`
-    or --latency-p95-default-window-hours says otherwise — the
+    crossed, and the window it was measured over (the endpoint's
+    own `latency_p95_window_hours` when it sets one, else the
+    configured default window — 24 hours unless
+    `latency_p95_window_hours` or
+    --latency-p95-default-window-hours says otherwise — the
     same window the dashboard's Latency p95 alert column reads),
     plus the time of the most recent check that fed the window, so
     the receiver can judge the slowdown without fetching the
@@ -507,7 +509,9 @@ class LatencyP95Alerter:
     fired; without it the record lives only on the alerter.
     `window_hours` is the lookback window the p95 is measured
     over (24 by default — the configured default from
-    `latency_p95_window_hours`, passed in by the caller).
+    `latency_p95_window_hours`, passed in by the caller — an
+    endpoint's own `latency_p95_window_hours` overrides it, so
+    each endpoint is judged over its own window).
     """
 
     def __init__(self, url, timeout=5.0, routes=None, records=None,
@@ -552,8 +556,10 @@ class LatencyP95Alerter:
         sent = []
         for ep in endpoints:
             name = ep["name"]
+            window_hours = endpoint_p95_window_hours(
+                ep, self.window_hours)
             state = endpoint_latency_p95_alert(
-                history, ep, now=ref, window_hours=self.window_hours)
+                history, ep, now=ref, window_hours=window_hours)
             if not state["alert"]:
                 # Below the threshold (or no threshold / no data):
                 # re-arm, so the next crossing fires again.
@@ -571,7 +577,7 @@ class LatencyP95Alerter:
             payload = latency_p95_breach_payload(
                 name, state["p95_ms"], state["threshold_ms"],
                 current["checked_at"] if current is not None else ref,
-                window_hours=self.window_hours)
+                window_hours=window_hours)
             if post_alert(url, payload, timeout=self.timeout):
                 log.info("p95 latency alert sent for %s: p95 %.1f ms "
                          "above threshold %.1f ms",

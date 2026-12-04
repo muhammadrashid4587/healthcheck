@@ -73,7 +73,10 @@ class PercentilesWindowTests(unittest.TestCase):
         self.assertIn("healthcheck_latency_ms_sum{name=\"slow\"} 210.0",
                       text)
         self.assertIn("# HELP healthcheck_latency_ms Check latency "
-                      "in ms over the last 1 hours.", text)
+                      "in ms over the endpoint's p95 window (the "
+                      "configured default, 1 hours, unless the "
+                      "endpoint sets its own "
+                      "latency_p95_window_hours).", text)
         text = render_metrics(_history(), ENDPOINTS, now=NOW)
         self.assertIn(
             'healthcheck_latency_ms{quantile="0.95",name="slow"} 812.3',
@@ -83,7 +86,10 @@ class PercentilesWindowTests(unittest.TestCase):
         self.assertIn("healthcheck_latency_ms_sum{name=\"slow\"} 1022.3",
                       text)
         self.assertIn("# HELP healthcheck_latency_ms Check latency "
-                      "in ms over the last 24 hours.", text)
+                      "in ms over the endpoint's p95 window (the "
+                      "configured default, 24 hours, unless the "
+                      "endpoint sets its own "
+                      "latency_p95_window_hours).", text)
 
     def test_status_page_percentiles_use_the_configured_window(self):
         page = render_status_page(_history(), ENDPOINTS, now=NOW,

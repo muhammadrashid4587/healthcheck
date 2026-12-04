@@ -74,6 +74,7 @@ def load_config(path):
     validate_request_headers(endpoints)
     validate_latency_budgets(endpoints)
     validate_latency_p95_thresholds(endpoints)
+    validate_latency_p95_window_overrides(endpoints)
     validate_cert_expiry_warnings(endpoints)
     validate_check_intervals(endpoints)
     validate_retry_settings(cfg, endpoints)
@@ -784,6 +785,34 @@ def validate_latency_p95_window_hours(value):
     return value
 
 
+def validate_latency_p95_window_overrides(endpoints):
+    """Reject bad per-endpoint `latency_p95_window_hours` at load.
+
+    An endpoint may set its own lookback window for the p95
+    latency surfaces (the dashboard's percentiles and Latency p95
+    alert columns, GET /api/status, the digest, the live breach
+    alerts, GET /metrics, and the static status page) — a slow
+    endpoint that only matters over the last hour can watch the
+    last hour while the rest of the estate watches the last day.
+    The value follows the same rules as the top-level window: a
+    positive number of hours (fractions allowed), not a bool, not
+    a string, finite. Raises ValueError naming the endpoint; the
+    monitor refuses to start rather than judge one endpoint's
+    p95 over a window it cannot measure.
+    """
+    for ep in endpoints:
+        value = ep.get("latency_p95_window_hours")
+        if value is None:
+            continue
+        try:
+            validate_latency_p95_window_hours(value)
+        except ValueError:
+            raise ValueError(
+                f"endpoint {ep['name']!r}: latency_p95_window_hours "
+                f"must be a positive number of hours, "
+                f"not {value!r}") from None
+
+
 def validate_cert_expiry_warnings(endpoints):
     """Reject bad `cert_expiry_warn_days` entries at config load.
 
@@ -922,6 +951,63 @@ def apply_latency_p95_threshold_overrides(cfg, args):
                 f"--latency-p95-threshold names unknown endpoint "
                 f"{name!r}")
         by_name[name]["latency_p95_threshold_ms"] = value
+
+
+def parse_latency_p95_window(spec):
+    """Parse a --latency-p95-window NAME=HOURS spec.
+
+    The name is an endpoint in the config; the window is the
+    lookback in hours that endpoint's p95 latency surfaces are
+    judged over. A spec without '=', an empty name, or a window
+    that is not a positive number is rejected. Raises ValueError
+    with a clear message.
+    """
+    if "=" not in spec:
+        raise ValueError(
+            f"--latency-p95-window needs NAME=HOURS, got {spec!r}")
+    name, hours = spec.split("=", 1)
+    name = name.strip()
+    hours = hours.strip()
+    if not name or not hours:
+        raise ValueError(
+            f"--latency-p95-window needs a non-empty name and "
+            f"window, got {spec!r}")
+    try:
+        value = float(hours)
+    except ValueError:
+        raise ValueError(
+            f"--latency-p95-window window must be a number, got "
+            f"{hours!r}") from None
+    if value <= 0 or not math.isfinite(value):
+        raise ValueError(
+            f"--latency-p95-window window must be a positive "
+            f"number of hours, got {hours!r}")
+    return name, value
+
+
+def apply_latency_p95_window_overrides(cfg, args):
+    """Apply --latency-p95-window flags to the config's endpoints.
+
+    Each flag sets (or replaces) the endpoint's
+    `latency_p95_window_hours` — the flag wins over the config
+    file, like --latency-p95-threshold does for its setting. A
+    flag naming an endpoint that is not in the config is
+    rejected, so a typo does not silently do nothing. `args` may
+    be a namespace without the attribute (tests build their own)
+    — then there is nothing to apply. Raises ValueError with a
+    clear message.
+    """
+    specs = getattr(args, "latency_p95_window", None) or []
+    if not specs:
+        return
+    by_name = {ep["name"]: ep for ep in cfg.get("endpoints", [])}
+    for spec in specs:
+        name, value = parse_latency_p95_window(spec)
+        if name not in by_name:
+            raise ValueError(
+                f"--latency-p95-window names unknown endpoint "
+                f"{name!r}")
+        by_name[name]["latency_p95_window_hours"] = value
 
 
 def parse_expect_status(spec):
@@ -1672,6 +1758,7 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
                         apply_expect_status_overrides(new_cfg, args)
                         apply_max_latency_overrides(new_cfg, args)
                         apply_latency_p95_threshold_overrides(new_cfg, args)
+                        apply_latency_p95_window_overrides(new_cfg, args)
                         apply_check_interval_overrides(new_cfg, args)
                         apply_alert_threshold_overrides(new_cfg, args)
                         resolve_alert_thresholds(new_cfg, args)
@@ -1937,6 +2024,14 @@ def main(argv=None):
                              "the endpoint stays UP, and one webhook "
                              "alert fires per crossing when a webhook "
                              "is configured")
+    parser.add_argument("--latency-p95-window", default=None,
+                        action="append", metavar="NAME=HOURS",
+                        help="judge the named endpoint's p95 latency "
+                             "surfaces over the last HOURS hours "
+                             "instead of the configured default window "
+                             "(overrides the config file's "
+                             "latency_p95_window_hours for that "
+                             "endpoint; repeatable)")
     parser.add_argument("--check-interval", default=None,
                         action="append", metavar="NAME=SECONDS",
                         help="check the named endpoint every SECONDS "
@@ -2031,8 +2126,8 @@ def main(argv=None):
                              "configured, nothing is sent")
     parser.add_argument("--latency-p95-alert", action="store_true",
                         help="fire a webhook alert for every endpoint "
-                             "whose windowed p95 latency over the last "
-                             "24 hours is above its "
+                             "whose windowed p95 latency over its window "
+                             "is above its "
                              "latency_p95_threshold_ms and exit (one "
                              "alert per endpoint per invocation). "
                              "Needs a webhook URL in the config (or "
@@ -2054,9 +2149,11 @@ def main(argv=None):
                         help="write the --cert-expiry-report output to PATH "
                              "instead of printing it")
     parser.add_argument("--latency-p95-report", action="store_true",
-                        help="print every endpoint's p95 latency over the "
-                             "lookback window (24 hours by default, see "
-                             "--latency-p95-window-hours) against its "
+                        help="print every endpoint's p95 latency over "
+                             "its lookback window (the configured "
+                             "default, 24 hours unless the config or "
+                             "an endpoint override says otherwise — "
+                             "see --latency-p95-window-hours) against its "
                              "latency_p95_threshold_ms from the persisted "
                              "history (alerting first, with a summary "
                              "line) and exit")
@@ -2073,7 +2170,9 @@ def main(argv=None):
     parser.add_argument("--latency-p95-window-hours", default=None,
                         type=float, metavar="HOURS",
                         help="look back HOURS for --latency-p95-report "
-                             "instead of the default 24; a positive number, "
+                             "instead of the default 24 — wins over a "
+                             "per-endpoint latency_p95_window_hours "
+                             "override too; a positive number, "
                              "fractions allowed (e.g. 0.5 for the last "
                              "half hour)")
     parser.add_argument("--latency-p95-default-window-hours", default=None,
@@ -2123,6 +2222,7 @@ def main(argv=None):
         apply_expect_status_overrides(cfg, args)
         apply_max_latency_overrides(cfg, args)
         apply_latency_p95_threshold_overrides(cfg, args)
+        apply_latency_p95_window_overrides(cfg, args)
         apply_check_interval_overrides(cfg, args)
         apply_alert_threshold_overrides(cfg, args)
         resolve_alert_thresholds(cfg, args)
@@ -2218,16 +2318,19 @@ def main(argv=None):
     if args.latency_p95_report:
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
-        # A window on the flag wins; otherwise the report reads
+        # A window on the flag wins — over the default and over
+        # any per-endpoint override; otherwise the report reads
         # the configured default (24 unless the config or the
-        # --latency-p95-default-window-hours flag says otherwise),
-        # so the one-shot report agrees with the dashboard.
+        # --latency-p95-default-window-hours flag says otherwise)
+        # with each endpoint's own override applied, so the
+        # one-shot report agrees with the dashboard.
         window_hours = (args.latency_p95_window_hours
                         if args.latency_p95_window_hours is not None
                         else latency_p95_window_hours(cfg, args))
         snapshot = latency_p95_snapshot(
             history, cfg.get("endpoints", []),
-            window_hours=window_hours)
+            window_hours=window_hours,
+            uniform_window_hours=args.latency_p95_window_hours)
         if args.latency_p95_format == "csv":
             output = render_latency_p95_report_csv(snapshot)
         elif args.latency_p95_format == "json":

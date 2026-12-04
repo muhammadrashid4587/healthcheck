@@ -528,7 +528,15 @@ def render_digest_body(digest):
         if not rows:
             lines.append("  (none)")
         for row in rows:
-            lines.append(f"  - {row['name']}: {row['text']}")
+            # A row judged over its own window says so — the
+            # header names the default window, so a row over a
+            # different one must not read as if it were the
+            # default.
+            row_window = row.get("window_hours")
+            note = (f" ({row_window:g}h window)"
+                    if row_window is not None
+                    and row_window != window else "")
+            lines.append(f"  - {row['name']}: {row['text']}{note}")
         summary = p95["summary"]
         lines.append(f"  Summary: {summary['alerting']} alerting, "
                      f"{summary['within']} within threshold, "

@@ -68,6 +68,28 @@ def _resolve_p95_window(value):
     return value
 
 
+def endpoint_p95_window_hours(ep, default_window_hours=24):
+    """The p95 lookback window for one endpoint, in hours.
+
+    The endpoint's own `latency_p95_window_hours` when it sets
+    one, else the default window passed in (the configured
+    default, 24 by default). `default_window_hours` may be the
+    shared {"hours": ...} dict the checker loop keeps in sync
+    across SIGHUP reloads, so a changed default applies without
+    a restart — the per-endpoint override rides on the reloaded
+    endpoint dicts, so it picks up the same way. Every surface
+    that judges an endpoint's p95 — the dashboard, GET
+    /api/status, the snapshot, the metrics, the static status
+    page, the live alerts — resolves its window through this
+    one helper, so they can never disagree about which window
+    an endpoint's p95 covers.
+    """
+    override = ep.get("latency_p95_window_hours")
+    if override is not None:
+        return override
+    return _resolve_p95_window(default_window_hours)
+
+
 def latency_sparkline(history, name, width=100, height=24):
     """Inline SVG sparkline of recent latencies, or "-" with too little data.
 
@@ -443,18 +465,23 @@ def status_snapshot(history, endpoints, now=None,
     in ms the endpoint must answer within, or None when it has none
     — a check slower than the budget is DOWN, like any other failed
     check), "latency_percentiles" ({"p50", "p95", "p99"} in ms over
-    the configured window (`latency_p95_window_hours`, 24 hours
-    by default — the same window the dashboard's percentiles
-    column, the p95-alert surfaces, and `GET /metrics` read), or
+    the endpoint's window — its own `latency_p95_window_hours`
+    when it sets one, else the configured default
+    (`latency_p95_window_hours`, 24 hours by default — the same
+    window the dashboard's percentiles column, the p95-alert
+    surfaces, and `GET /metrics` read), or
     None when there are no recorded latencies in that window),
     "latency_p95_threshold_ms" (the p95 threshold
     in ms the endpoint's windowed p95 must stay within — measured
-    over `latency_p95_window_hours` (24 by default), the configured
-    default window — or None
+    over the endpoint's window (24 by default — see
+    `latency_p95_window_hours` below) — or None
     when it has none) and "latency_p95_alert" (True when that p95
     exceeds the threshold — advisory only, the endpoint stays UP;
     False when it has no threshold, no recorded latencies, or the
-    p95 is inside the threshold), and "latency_p95_alerted_at"
+    p95 is inside the threshold), "latency_p95_window_hours"
+    (the window the endpoint's p95 is measured over — its own
+    override when it sets one, else the configured default), and
+    "latency_p95_alerted_at"
     (the epoch second the p95 breach alert fired for the current
     crossing, or None when it has not fired — a record only
     counts while the alert is still firing, since a p95 that
@@ -612,8 +639,10 @@ def status_snapshot(history, endpoints, now=None,
         # that fell back below its threshold re-arms, so a stale
         # record (the alerter is gone, or the breach healed
         # between rounds) shows no alert time.
+        p95_window = endpoint_p95_window_hours(
+            ep, latency_p95_window_hours)
         p95_state = endpoint_latency_p95_alert(
-            history, ep, now=now, window_hours=latency_p95_window_hours)
+            history, ep, now=now, window_hours=p95_window)
         p95_alert = (latency_p95_alerts or {}).get(name) or {}
         p95_alerted_at = (p95_alert.get("alerted_at")
                           if p95_state["alert"] else None)
@@ -651,10 +680,11 @@ def status_snapshot(history, endpoints, now=None,
             "max_latency_ms": ep.get("max_latency_ms"),
             "latency_p95_threshold_ms": ep.get(
                 "latency_p95_threshold_ms"),
+            "latency_p95_window_hours": p95_window,
             "latency_p95_alert": p95_state["alert"],
             "latency_p95_alerted_at": p95_alerted_at,
             "latency_percentiles": history.latency_percentiles(
-                name, seconds=latency_p95_window_hours * 3600, now=now),
+                name, seconds=p95_window * 3600, now=now),
             "last_error": history.last_error(name),
             "check_interval_s": ep.get("check_interval_s"),
             "retries": (cur.get("retries", 0) if cur is not None
@@ -886,44 +916,60 @@ def cert_expiry_snapshot(history, endpoints, now=None):
     return {"generated_at": ref, "endpoints": rows}
 
 
-def latency_p95_snapshot(history, endpoints, now=None, window_hours=24):
+def latency_p95_snapshot(history, endpoints, now=None, window_hours=24,
+                         uniform_window_hours=None):
     """p95 latency alert state per endpoint, as a JSON-ready dict.
 
     Returns {"generated_at": <epoch seconds>,
     "window_hours": <hours the p95 looks back over>,
     "endpoints": [...]}
     where each endpoint row has "name", "p95_ms" (the windowed p95
-    over the last `window_hours` hours — 24 by default — or None
-    when no latencies were recorded in the window),
+    over the endpoint's window — its own
+    `latency_p95_window_hours` when it sets one, else the
+    `window_hours` default, 24 by default — or None when no
+    latencies were recorded in the window),
+    "window_hours" (that endpoint's window, so a reader can tell
+    a 1-hour p95 from a 24-hour one),
     "threshold_ms" (the endpoint's
     `latency_p95_threshold_ms`, or None), "alert" (True when the
     p95 exceeds the threshold), and "text" — the same
     `endpoint_latency_p95_alert_text` the dashboard and the static
     status page read, so the digest can never disagree with them
     ("ALERT 812.3 > 400 ms", "p95 210.0 / 400 ms",
-    "400 ms (no data)", "-"). Rows are sorted alerting first
-    (worst overage first), then the rest in config order, so the
-    endpoints that need attention are at the top. `now` pins the
-    window; it defaults to the current time.
+    "400 ms (no data)", "-"). `uniform_window_hours`, when given,
+    overrides every endpoint's window — an explicit per-call
+    window (`?window_hours=N` on GET /api/latency-p95, or
+    --latency-p95-window-hours for the one-shot report) wins over
+    the per-endpoint overrides as well as the default, and the
+    top-level "window_hours" is that window. Rows are sorted
+    alerting first (worst overage first), then the rest in config
+    order, so the endpoints that need attention are at the top.
+    `now` pins the window; it defaults to the current time.
     """
     ref = time.time() if now is None else now
     rows = []
     for ep in endpoints:
+        row_window = (uniform_window_hours if uniform_window_hours
+                      is not None
+                      else endpoint_p95_window_hours(ep, window_hours))
         state = endpoint_latency_p95_alert(history, ep, now=ref,
-                                           window_hours=window_hours)
+                                           window_hours=row_window)
         rows.append({
             "name": ep["name"],
             "p95_ms": state["p95_ms"],
+            "window_hours": row_window,
             "threshold_ms": state["threshold_ms"],
             "alert": state["alert"],
             "text": endpoint_latency_p95_alert_text(
-                history, ep, now=ref, window_hours=window_hours),
+                history, ep, now=ref, window_hours=row_window),
         })
     rows.sort(key=lambda row: (
         not row["alert"],
         -(row["p95_ms"] - row["threshold_ms"])
         if row["alert"] else 0))
-    return {"generated_at": ref, "window_hours": window_hours,
+    top_window = (uniform_window_hours if uniform_window_hours
+                  is not None else window_hours)
+    return {"generated_at": ref, "window_hours": top_window,
             "endpoints": rows}
 
 
@@ -1013,11 +1059,22 @@ def render_latency_p95_report(snapshot):
     counts = latency_p95_summary(snapshot)
     for row in snapshot["endpoints"]:
         threshold = row["threshold_ms"]
+        # An endpoint with its own window says so on its line —
+        # the header names the default window, so a row judged
+        # over a different one must not read as if it were the
+        # default.
+        window_note = ""
+        row_window = row.get("window_hours")
+        if row_window is not None \
+                and row_window != snapshot.get("window_hours", 24):
+            window_note = f" (window {row_window:g}h)"
         if threshold is None:
-            lines.append(f"  {row['name']}: - (no threshold)")
+            lines.append(f"  {row['name']}: - (no threshold)"
+                         f"{window_note}")
         else:
             lines.append(f"  {row['name']}: {row['text']} "
-                         f"(threshold {threshold:g} ms)")
+                         f"(threshold {threshold:g} ms)"
+                         f"{window_note}")
     lines.append(f"  Summary: {counts['alerting']} alerting, "
                  f"{counts['within_threshold']} within "
                  f"threshold, {counts['no_data']} no data, "
@@ -1054,7 +1111,8 @@ def render_latency_p95_report_csv(snapshot):
         threshold = row["threshold_ms"]
         writer.writerow([
             generated, row["name"],
-            snapshot.get("window_hours", 24),
+            row.get("window_hours",
+                    snapshot.get("window_hours", 24)),
             "" if p95 is None else p95,
             "" if threshold is None else threshold,
             ("" if not row["alert"]
@@ -1186,8 +1244,10 @@ def render_metrics(history, endpoints, now=None,
       only counts the part inside it, and an ongoing outage
       accrues to the request time.
     - ``healthcheck_latency_ms`` (summary): nearest-rank p50/p95/p99
-      in ms over the configured window (`latency_p95_window_hours`,
-      24 hours by default), plus ``_sum`` and ``_count``.
+      in ms over the endpoint's p95 window (its own
+      `latency_p95_window_hours` when it sets one, else the
+      configured default `latency_p95_window_hours`, 24 hours by
+      default), plus ``_sum`` and ``_count``.
       Skipped and maintenance checks never ran and are excluded;
       failed checks count. Omitted when there are no recorded
       latencies in the window.
@@ -1288,11 +1348,16 @@ def render_metrics(history, endpoints, now=None,
                 f'healthcheck_downtime_seconds_{suffix}'
                 f'{{name="{_prom_label(ep["name"])}"}} {downtime}')
     lines.append("# HELP healthcheck_latency_ms Check latency in ms "
-                 f"over the last {latency_p95_window_hours:g} hours.")
+                 "over the endpoint's p95 window (the configured "
+                 f"default, {latency_p95_window_hours:g} hours, unless "
+                 "the endpoint sets its own "
+                 "latency_p95_window_hours).")
     lines.append("# TYPE healthcheck_latency_ms summary")
     for ep in endpoints:
+        ep_window = endpoint_p95_window_hours(
+            ep, latency_p95_window_hours)
         summary = history.latency_summary(
-            ep["name"], seconds=latency_p95_window_hours * 3600, now=now)
+            ep["name"], seconds=ep_window * 3600, now=now)
         if summary is None:
             continue
         name = _prom_label(ep["name"])
@@ -1494,10 +1559,12 @@ def render_dashboard(history, endpoints, now=None,
         month = f"{up_30d:.1f}%" if up_30d is not None else "-"
         pct_text = latency_percentiles_text(
             history, name, now=now,
-            window_hours=latency_p95_window_hours)
+            window_hours=endpoint_p95_window_hours(
+                ep, latency_p95_window_hours))
         p95_alert_text = endpoint_latency_p95_alert_text(
             history, ep, now=now, latency_p95_alerts=latency_p95_alerts,
-            window_hours=latency_p95_window_hours)
+            window_hours=endpoint_p95_window_hours(
+                ep, latency_p95_window_hours))
         budget_text = endpoint_latency_budget_text(ep)
         interval_text = endpoint_check_interval_text(ep)
         retries_text = endpoint_retries_text(cur)
@@ -1686,7 +1753,10 @@ def make_handler(history, endpoints, status_page_sources=None,
                 # configured default window (24 unless
                 # `latency_p95_window_hours` or
                 # --latency-p95-default-window-hours says
-                # otherwise); a bad window is a 400 the same way,
+                # otherwise) — and instead of an endpoint's own
+                # `latency_p95_window_hours` override, which an
+                # explicit per-call window wins over too; a bad
+                # window is a 400 the same way,
                 # like ?limit=N on GET /api/incidents.
                 query = parse_qs(parsed.query)
                 name = query.get("endpoint", [None])[0]
@@ -1711,6 +1781,7 @@ def make_handler(history, endpoints, status_page_sources=None,
                 if window_param is None:
                     window_hours = _resolve_p95_window(
                         latency_p95_window)
+                    uniform_window = None
                 else:
                     try:
                         window_hours = float(window_param)
@@ -1733,10 +1804,17 @@ def make_handler(history, endpoints, status_page_sources=None,
                         self.end_headers()
                         self.wfile.write(error)
                         return
+                    # An explicit per-call window wins over the
+                    # per-endpoint overrides as well as the
+                    # default, so the endpoint answers exactly
+                    # the window it was asked for.
+                    uniform_window = window_hours
                 payload = json.dumps(
                     latency_p95_report_payload(
-                        latency_p95_snapshot(history, scoped,
-                                             window_hours=window_hours))
+                        latency_p95_snapshot(
+                            history, scoped,
+                            window_hours=window_hours,
+                            uniform_window_hours=uniform_window))
                 ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")

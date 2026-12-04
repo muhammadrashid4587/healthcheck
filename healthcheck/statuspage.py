@@ -105,6 +105,7 @@ from .server import (endpoint_cert_expiry_text, endpoint_check_interval_text,
                      endpoint_latency_budget_text,
                      endpoint_latency_p95_alert_text,
                      endpoint_maintenance_text, endpoint_method_text,
+                     endpoint_p95_window_hours,
                      endpoint_retries_text, endpoint_sla_breach_text,
                      format_duration, latency_percentiles_text,
                      latency_sparkline)
@@ -266,15 +267,17 @@ def _render_source(history, endpoints, generated, label=None,
         http_status = endpoint_http_status_text(ep, cur)
         cert_text = endpoint_cert_expiry_text(history, name, ep,
                                               now=generated)
-        # Latency p50 / p95 / p99 over the configured window, from
+        # Latency p50 / p95 / p99 over the endpoint's window, from
         # the same helper the dashboard reads, so the two pages
         # can never disagree — "-" when the endpoint has no
         # recorded latencies in the window (never checked, only
         # skips / maintenance) or is a remote source, whose
         # snapshot carries no per-check records.
+        p95_window = endpoint_p95_window_hours(
+            ep, latency_p95_window_hours)
         pct_text = latency_percentiles_text(
             history, name, now=generated,
-            window_hours=latency_p95_window_hours)
+            window_hours=p95_window)
         # Latency p95 alert, right after the percentiles and before
         # the sparkline, in the same order as the dashboard — from
         # the same `endpoint_latency_p95_alert_text` the dashboard
@@ -290,7 +293,7 @@ def _render_source(history, endpoints, generated, label=None,
         # still cannot supply a threshold, so they show "-" too.
         p95_alert_text = endpoint_latency_p95_alert_text(
             history, ep, now=generated,
-            window_hours=latency_p95_window_hours)
+            window_hours=p95_window)
         # Latency budget / Check every / Retries, right after
         # Latency and before the percentiles, in the same order
         # as the dashboard — from the same helpers the dashboard
