@@ -898,6 +898,73 @@ def uptime_snapshot(history, endpoints, now=None):
             "endpoints": out}
 
 
+def uptime_report_payload(snapshot):
+    """The JSON payload for an uptime report: the generation
+    time, the windows covered, and one object per endpoint (the
+    full snapshot row). Both the live `GET /api/uptime` endpoint
+    and `--uptime-format json` build on this, so the two can
+    never disagree."""
+    return {
+        "generated_at": snapshot["generated_at"],
+        "windows": snapshot["windows"],
+        "endpoints": snapshot["endpoints"],
+    }
+
+
+def render_uptime_report_csv(snapshot):
+    """Render an uptime snapshot as CSV, one row per endpoint.
+
+    Columns: generated_at, endpoint, then per window (24h / 7d
+    / 30d) the uptime % as a number, the downtime in seconds as
+    a number, and the counted checks — then the SLA target, the
+    30-day SLA verdict, and the 30-day shortfall in percentage
+    points. The figures are the same `uptime_pct`,
+    `downtime_seconds`, and `checks` the text report formats,
+    from the same shared snapshot, so the export can never
+    disagree with it. An empty cell is no data, not zero: a
+    window with no counted checks has no uptime % (it still has
+    its downtime, since an outage that started before the window
+    and never recovered accrues the whole window), and an
+    endpoint with no target has no verdict or shortfall.
+    """
+    out = io.StringIO()
+    writer = csv.writer(out)
+    header = ["generated_at", "endpoint"]
+    for label in snapshot["windows"]:
+        header += [f"uptime_{label}_pct",
+                   f"downtime_{label}_seconds", f"checks_{label}"]
+    header += ["sla_target", "sla_met_30d", "sla_shortfall_30d_pct"]
+    writer.writerow(header)
+    generated = time.strftime(
+        "%Y-%m-%d %H:%M:%S",
+        time.localtime(snapshot["generated_at"]))
+    for row in snapshot["endpoints"]:
+        cells = [generated, row["name"]]
+        for label in snapshot["windows"]:
+            window = row["windows"][label]
+            cells += ["" if window["uptime_pct"] is None
+                      else window["uptime_pct"],
+                      window["downtime_seconds"],
+                      window["checks"]]
+        cells += ["" if row["sla_target"] is None
+                  else row["sla_target"],
+                  "" if row["sla_met_30d"] is None
+                  else row["sla_met_30d"],
+                  "" if row["sla_shortfall_30d_pct"] is None
+                  else row["sla_shortfall_30d_pct"]]
+        writer.writerow(cells)
+    return out.getvalue()
+
+
+def render_uptime_report_json(snapshot):
+    """Render an uptime snapshot as JSON: the generation time,
+    the windows covered, and one object per endpoint — the same
+    payload `GET /api/uptime` serves, so the export can never
+    disagree with it."""
+    return json.dumps(uptime_report_payload(snapshot),
+                      indent=2) + "\n"
+
+
 def render_uptime_report(snapshot):
     """Render an uptime snapshot as plain text.
 
@@ -2401,8 +2468,13 @@ def make_handler(history, endpoints, status_page_sources=None,
                 self.wfile.write(payload)
                 return
             if parsed.path == "/api/uptime":
+                # The rolling-window uptime summary as JSON, via
+                # the shared `uptime_report_payload` the JSON
+                # export reads too, so the endpoint, the report,
+                # and the export can never disagree.
                 payload = json.dumps(
-                    uptime_snapshot(history, endpoints)
+                    uptime_report_payload(
+                        uptime_snapshot(history, endpoints))
                 ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")

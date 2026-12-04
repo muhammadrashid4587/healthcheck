@@ -194,8 +194,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   `sla_target` compared against the 30-day figure; `GET
   /api/status` carries the 30-day uptime and the downtime per
   window too. `--uptime-report` prints the same summary as plain
-  text (with `--uptime-out PATH` to write it to a file instead),
-  so it can go into a log or a script. `--downtime-report` prints
+  text (with `--uptime-out PATH` to write it to a file instead,
+  and `--uptime-format csv` / `json` to export the same rows as
+  CSV or JSON instead — the CSV carries the uptime % and downtime
+  per window as numbers, plus the SLA target, the 30-day verdict,
+  and the shortfall; the JSON is the same payload `GET
+  /api/uptime` serves), so it can go into a log or a script. `--downtime-report` prints
   the same downtime figures on their own — per endpoint, plus a
   total across endpoints (with `--downtime-out PATH` to write it
   to a file instead, and `--downtime-format csv` / `json` to
@@ -2251,8 +2255,41 @@ make test   # python3 -m unittest discover -s tests -v
   json`: the full snapshot rows plus the total, the same payload
   `GET /api/downtime` serves), so the outage load can go into a
   spreadsheet or a script — done in 0.90.0.
+- [x] CSV/JSON export for `--uptime-report`: the same rows
+  as the text report — from the same shared
+  `uptime_snapshot` the live endpoint reads, so the export can
+  never disagree with it — as CSV (`--uptime-format csv`: one
+  row per endpoint, with the uptime % and downtime per window as
+  numbers, plus the SLA target, the 30-day verdict, and the
+  shortfall) or JSON (`--uptime-format json`: the full snapshot
+  rows, the same payload `GET /api/uptime` serves), so the
+  uptime summary can go into a spreadsheet or a script — done in
+  0.91.0.
 
 ## Changelog
+
+- **0.91.0** — `--uptime-format csv` / `json` export for
+  the one-shot `--uptime-report`: the same rows as the text
+  report — per endpoint, with the uptime % and downtime per
+  window as numbers in the CSV, plus the SLA target, the 30-day
+  verdict, and the shortfall; the full snapshot rows in the
+  JSON — from the same shared `uptime_snapshot` `GET
+  /api/uptime` reads, so the export can never disagree with
+  it. The JSON is the same payload the live endpoint serves,
+  built on the shared `uptime_report_payload` the endpoint
+  now uses too, so the CLI export, the endpoint, and the text
+  report all read one payload builder. The text report itself
+  already built on `uptime_snapshot` — the text it prints is
+  unchanged, verified byte-identical against the pre-change
+  output. `--uptime-out PATH` writes the export to a file
+  instead; a format without the report flag is a usage error,
+  like the downtime export. Honest limits: the export reads the
+  recorded history — an outage still open at the last recorded
+  check accrues downtime to the report time; it never probes
+  live. Next: a `?endpoint=NAME` filter for `GET /api/uptime`,
+  like `GET /api/downtime` and `GET /api/cert-expiry` already
+  have, so a script can poll one endpoint's uptime instead of
+  the whole estate.
 
 - **0.90.0** — `--downtime-format csv` / `json` export for
   the one-shot `--downtime-report`: the same rows as the text
@@ -2293,9 +2330,11 @@ make test   # python3 -m unittest discover -s tests -v
   — a certificate renewed since the last check still shows the
   old expiry until the next check runs; it never probes live.
   Next: a `--downtime-format csv` / `json` export for
-  `--downtime-report`, the last one-shot report with no CSV/JSON
-  export, so the outage load can go into a spreadsheet or a
-  script too.
+  `--downtime-report`, so the outage load can go into a
+  spreadsheet or a script too — then the same for
+  `--uptime-report`, which still has no export. (The "last
+  one-shot report" wording here was off: the uptime report was
+  still missing its export; that lands in 0.91.0.)
 
 - **0.88.0** — `GET /api/cert-expiry` live endpoint mirroring
   `--cert-expiry-report`: the certificate-expiry figures as

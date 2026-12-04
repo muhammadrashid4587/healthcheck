@@ -54,6 +54,8 @@ from .server import (cert_expiry_snapshot, downtime_snapshot,
                      render_latency_p99_report_csv,
                      render_latency_p99_report_json,
                      render_uptime_report,
+                     render_uptime_report_csv,
+                     render_uptime_report_json,
                      serve, sla_snapshot, uptime_snapshot)
 from .sla import (breaches, monthly_detail, monthly_uptime, parse_month,
                   render_sla_report, render_sla_report_csv,
@@ -2262,6 +2264,14 @@ def main(argv=None):
     parser.add_argument("--uptime-out", default=None, metavar="PATH",
                         help="write the --uptime-report output to PATH "
                              "instead of printing it")
+    parser.add_argument("--uptime-format", default="text",
+                        choices=["text", "csv", "json"],
+                        help="format for --uptime-report: plain text "
+                             "(default), CSV, or JSON — the CSV and JSON "
+                             "exports carry the same rows as the text "
+                             "report, with the uptime % and downtime per "
+                             "window as numbers, plus the SLA verdict "
+                             "against the 30-day figure")
     parser.add_argument("--downtime-report", action="store_true",
                         help="print the rolling-window downtime per "
                              "endpoint (the same figures GET /api/uptime "
@@ -2401,6 +2411,8 @@ def main(argv=None):
                      "and --limit need --incidents")
     if args.uptime_out and not args.uptime_report:
         parser.error("--uptime-out needs --uptime-report")
+    if args.uptime_format != "text" and not args.uptime_report:
+        parser.error("--uptime-format needs --uptime-report")
     if args.downtime_out and not args.downtime_report:
         parser.error("--downtime-out needs --downtime-report")
     if args.downtime_format != "text" and not args.downtime_report:
@@ -2510,7 +2522,12 @@ def main(argv=None):
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
         snapshot = uptime_snapshot(history, cfg.get("endpoints", []))
-        output = render_uptime_report(snapshot)
+        if args.uptime_format == "csv":
+            output = render_uptime_report_csv(snapshot)
+        elif args.uptime_format == "json":
+            output = render_uptime_report_json(snapshot)
+        else:
+            output = render_uptime_report(snapshot)
         if args.uptime_out:
             with open(args.uptime_out, "w", encoding="utf-8") as fh:
                 fh.write(output)

@@ -20,7 +20,7 @@ too, and that alert shows on the dashboard and in GET
 /api/status as well.
 """
 
-__version__ = "0.90.0"
+__version__ = "0.91.0"
 
 from .alerts import (CertExpiryAlerter, LatencyP95Alerter,
                      LatencyP99Alerter, SlaBreachAlerter,
@@ -107,8 +107,11 @@ from .server import (cert_expiry_report_payload,
                      render_latency_p99_report,
                      render_latency_p99_report_csv,
                      render_latency_p99_report_json,
-                     render_metrics, sla_snapshot,
-                     status_snapshot, uptime_snapshot)
+                     render_metrics, render_uptime_report,
+                     render_uptime_report_csv,
+                     render_uptime_report_json, sla_snapshot,
+                     status_snapshot, uptime_report_payload,
+                     uptime_snapshot)
 from .sla import (breaches, monthly_detail, monthly_uptime, parse_month,
                   render_sla_report, render_sla_report_csv,
                   render_sla_report_json, sla_report,
@@ -224,6 +227,9 @@ __all__ = [
     "render_sla_report_csv",
     "render_sla_report_json",
     "render_status_page",
+    "render_uptime_report",
+    "render_uptime_report_csv",
+    "render_uptime_report_json",
     "resolve_alert_cooldowns",
     "resolve_alert_thresholds",
     "resolve_smtp_config",
@@ -238,6 +244,7 @@ __all__ = [
     "sla_snapshot",
     "status_snapshot",
     "summarize_windows",
+    "uptime_report_payload",
     "uptime_snapshot",
     "validate_alert_cooldowns",
     "validate_alert_thresholds",
