@@ -1018,6 +1018,67 @@ def downtime_snapshot(history, endpoints, now=None):
             "total": totals}
 
 
+def downtime_report_payload(snapshot):
+    """The JSON payload for a downtime report: the generation
+    time, the windows covered, one object per endpoint (the full
+    snapshot row), and the total across endpoints. Both the live
+    `GET /api/downtime` endpoint and `--downtime-format json`
+    build on this, so the two can never disagree."""
+    return {
+        "generated_at": snapshot["generated_at"],
+        "windows": snapshot["windows"],
+        "endpoints": snapshot["endpoints"],
+        "total": snapshot["total"],
+    }
+
+
+def render_downtime_report_csv(snapshot):
+    """Render a downtime snapshot as CSV, one row per endpoint
+    plus a Total row.
+
+    Columns: generated_at, endpoint, downtime_24h_seconds,
+    downtime_7d_seconds, downtime_30d_seconds. The figures are
+    the downtime in seconds in each window, as numbers — the
+    same `downtime_seconds` the text report formats with
+    `format_duration`, from the same shared snapshot, so the
+    export can never disagree with it. The Total row sums the
+    per-endpoint figures per window, like the text report's
+    `Total:` section. \"0.0\" when an endpoint recorded no
+    downtime in a window — no downtime is not missing data.
+    """
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["generated_at", "endpoint",
+                     "downtime_24h_seconds", "downtime_7d_seconds",
+                     "downtime_30d_seconds"])
+    generated = time.strftime(
+        "%Y-%m-%d %H:%M:%S",
+        time.localtime(snapshot["generated_at"]))
+    for row in snapshot["endpoints"]:
+        writer.writerow([
+            generated, row["name"],
+            row["windows"]["24h"]["downtime_seconds"],
+            row["windows"]["7d"]["downtime_seconds"],
+            row["windows"]["30d"]["downtime_seconds"],
+        ])
+    writer.writerow([
+        generated, "Total",
+        snapshot["total"]["24h"],
+        snapshot["total"]["7d"],
+        snapshot["total"]["30d"],
+    ])
+    return out.getvalue()
+
+
+def render_downtime_report_json(snapshot):
+    """Render a downtime snapshot as JSON: the generation time,
+    the windows covered, one object per endpoint, and the total
+    across endpoints — the same payload `GET /api/downtime`
+    serves, so the export can never disagree with it."""
+    return json.dumps(downtime_report_payload(snapshot),
+                      indent=2) + "\n"
+
+
 def cert_expiry_snapshot(history, endpoints, now=None):
     """Certificate expiry per endpoint, soonest first, as a
     JSON-ready dict.
@@ -2354,7 +2415,9 @@ def make_handler(history, endpoints, status_page_sources=None,
                 # rolling-window downtime figures as JSON — the
                 # same payload `--downtime-report` prints as text,
                 # from the same shared `downtime_snapshot` the
-                # report builds on, so the endpoint and the report
+                # report builds on, via the shared
+                # `downtime_report_payload` the JSON export reads
+                # too, so the endpoint, the report, and the export
                 # can never disagree. ?endpoint=NAME filters to
                 # one endpoint (an unknown name is a 400, like
                 # GET /api/incidents); the totals then sum only
@@ -2379,7 +2442,8 @@ def make_handler(history, endpoints, status_page_sources=None,
                         self.wfile.write(error)
                         return
                 payload = json.dumps(
-                    downtime_snapshot(history, scoped)
+                    downtime_report_payload(
+                        downtime_snapshot(history, scoped))
                 ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")

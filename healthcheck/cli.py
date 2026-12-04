@@ -39,12 +39,15 @@ from .incidents import (incidents_report, render_incidents_report,
 from .maintenance import (active_window, summarize_window,
                           validate_maintenance_windows)
 from .remote import fetch_remote_status
-from .server import (cert_expiry_snapshot, latency_p95_snapshot,
+from .server import (cert_expiry_snapshot, downtime_snapshot,
+                     latency_p95_snapshot,
                      latency_p99_snapshot,
                      render_cert_expiry_report,
                      render_cert_expiry_report_csv,
                      render_cert_expiry_report_json,
-                     render_downtime_report, render_latency_p95_report,
+                     render_downtime_report, render_downtime_report_csv,
+                     render_downtime_report_json,
+                     render_latency_p95_report,
                      render_latency_p95_report_csv,
                      render_latency_p95_report_json,
                      render_latency_p99_report,
@@ -2266,6 +2269,14 @@ def main(argv=None):
     parser.add_argument("--downtime-out", default=None, metavar="PATH",
                         help="write the --downtime-report output to PATH "
                              "instead of printing it")
+    parser.add_argument("--downtime-format", default="text",
+                        choices=["text", "csv", "json"],
+                        help="format for --downtime-report: plain text "
+                             "(default), CSV, or JSON — the CSV and JSON "
+                             "exports carry the same rows as the text "
+                             "report, with the downtime per window as "
+                             "numbers in seconds, plus the total across "
+                             "endpoints")
     parser.add_argument("--sla-alert", default=None, nargs="?",
                         const="current", metavar="YYYY-MM",
                         help="fire a webhook alert for every endpoint "
@@ -2392,6 +2403,8 @@ def main(argv=None):
         parser.error("--uptime-out needs --uptime-report")
     if args.downtime_out and not args.downtime_report:
         parser.error("--downtime-out needs --downtime-report")
+    if args.downtime_format != "text" and not args.downtime_report:
+        parser.error("--downtime-format needs --downtime-report")
     if args.cert_expiry_out and not args.cert_expiry_report:
         parser.error("--cert-expiry-out needs --cert-expiry-report")
     if args.cert_expiry_format != "text" and not args.cert_expiry_report:
@@ -2507,8 +2520,13 @@ def main(argv=None):
     if args.downtime_report:
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
-        snapshot = uptime_snapshot(history, cfg.get("endpoints", []))
-        output = render_downtime_report(snapshot)
+        snapshot = downtime_snapshot(history, cfg.get("endpoints", []))
+        if args.downtime_format == "csv":
+            output = render_downtime_report_csv(snapshot)
+        elif args.downtime_format == "json":
+            output = render_downtime_report_json(snapshot)
+        else:
+            output = render_downtime_report(snapshot)
         if args.downtime_out:
             with open(args.downtime_out, "w", encoding="utf-8") as fh:
                 fh.write(output)

@@ -198,7 +198,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   so it can go into a log or a script. `--downtime-report` prints
   the same downtime figures on their own — per endpoint, plus a
   total across endpoints (with `--downtime-out PATH` to write it
-  to a file instead) — so an operator can see the monitor's whole
+  to a file instead, and `--downtime-format csv` / `json` to
+  export the same rows as CSV or JSON instead — the CSV carries
+  the downtime per window as numbers in seconds, plus a Total
+  row; the JSON is the same payload `GET /api/downtime`
+  serves) — so an operator can see the monitor's whole
   outage load at a glance. `GET /api/downtime` on the dashboard
   server serves the same figures live as JSON — the same payload
   the report prints, per endpoint plus the total — with
@@ -2238,8 +2242,39 @@ make test   # python3 -m unittest discover -s tests -v
   summary counts, the same payload `GET /api/cert-expiry`
   serves), so the report can go into a spreadsheet or a script
   — done in 0.89.0.
+- [x] CSV/JSON export for `--downtime-report`: the same rows
+  as the text report — from the same shared
+  `downtime_snapshot` the live endpoint reads, so the export can
+  never disagree with it — as CSV (`--downtime-format csv`: one
+  row per endpoint plus a Total row, with the downtime per
+  window as numbers in seconds) or JSON (`--downtime-format
+  json`: the full snapshot rows plus the total, the same payload
+  `GET /api/downtime` serves), so the outage load can go into a
+  spreadsheet or a script — done in 0.90.0.
 
 ## Changelog
+
+- **0.90.0** — `--downtime-format csv` / `json` export for
+  the one-shot `--downtime-report`: the same rows as the text
+  report — per endpoint plus the total across endpoints, with
+  the downtime per window as numbers in seconds in the CSV
+  (plus a Total row), the full snapshot rows plus the total in
+  the JSON — from the same shared `downtime_snapshot` `GET
+  /api/downtime` reads, so the export can never disagree with
+  it. The JSON is the same payload the live endpoint serves,
+  built on the shared `downtime_report_payload` the endpoint
+  now uses too, so the CLI export, the endpoint, and the text
+  report all read one payload builder. The text report itself
+  now builds on `downtime_snapshot` too, where it used to
+  build on `uptime_snapshot` — the text it prints is unchanged.
+  `--downtime-out PATH` writes the export to a file instead; a
+  format without the report flag is a usage error, like the
+  cert-expiry export. Honest limits: the export reads the
+  recorded history — an outage still open at the last recorded
+  check accrues downtime to the report time; it never probes
+  live. Next: a `--uptime-format csv` / `json` export for
+  `--uptime-report`, the last one-shot report with no CSV/JSON
+  export.
 
 - **0.89.0** — `--cert-expiry-format csv` / `json` export for
   the one-shot `--cert-expiry-report`: the same rows as the text
