@@ -42,6 +42,8 @@ from .remote import fetch_remote_status
 from .server import (cert_expiry_snapshot, latency_p95_snapshot,
                      latency_p99_snapshot,
                      render_cert_expiry_report,
+                     render_cert_expiry_report_csv,
+                     render_cert_expiry_report_json,
                      render_downtime_report, render_latency_p95_report,
                      render_latency_p95_report_csv,
                      render_latency_p95_report_json,
@@ -2307,6 +2309,13 @@ def main(argv=None):
     parser.add_argument("--cert-expiry-out", default=None, metavar="PATH",
                         help="write the --cert-expiry-report output to PATH "
                              "instead of printing it")
+    parser.add_argument("--cert-expiry-format", default="text",
+                        choices=["text", "csv", "json"],
+                        help="format for --cert-expiry-report: plain text "
+                             "(default), CSV, or JSON — the CSV and JSON "
+                             "exports carry the same rows as the text "
+                             "report, plus the expiry epoch and days "
+                             "remaining as numbers")
     parser.add_argument("--latency-p95-report", action="store_true",
                         help="print every endpoint's p95 latency over "
                              "its lookback window (the configured "
@@ -2385,6 +2394,8 @@ def main(argv=None):
         parser.error("--downtime-out needs --downtime-report")
     if args.cert_expiry_out and not args.cert_expiry_report:
         parser.error("--cert-expiry-out needs --cert-expiry-report")
+    if args.cert_expiry_format != "text" and not args.cert_expiry_report:
+        parser.error("--cert-expiry-format needs --cert-expiry-report")
     if args.latency_p95_out and not args.latency_p95_report:
         parser.error("--latency-p95-out needs --latency-p95-report")
     if args.latency_p95_format != "text" and not args.latency_p95_report:
@@ -2508,7 +2519,12 @@ def main(argv=None):
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
         snapshot = cert_expiry_snapshot(history, cfg.get("endpoints", []))
-        output = render_cert_expiry_report(snapshot)
+        if args.cert_expiry_format == "csv":
+            output = render_cert_expiry_report_csv(snapshot)
+        elif args.cert_expiry_format == "json":
+            output = render_cert_expiry_report_json(snapshot)
+        else:
+            output = render_cert_expiry_report(snapshot)
         if args.cert_expiry_out:
             with open(args.cert_expiry_out, "w", encoding="utf-8") as fh:
                 fh.write(output)

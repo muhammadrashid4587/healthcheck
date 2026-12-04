@@ -1232,6 +1232,48 @@ def cert_expiry_report_payload(snapshot):
     }
 
 
+def render_cert_expiry_report_csv(snapshot):
+    """Render a cert-expiry snapshot as CSV, one row per endpoint.
+
+    Columns: generated_at, endpoint, expires_at, days_remaining,
+    warn_days, text. `expires_at` is the certificate's expiry as
+    epoch seconds (empty when no certificate was ever seen);
+    `days_remaining` is whole days from `cert_expiry_days`,
+    negative once expired (empty when no certificate was ever
+    seen); `warn_days` is the endpoint's warning window. Rows are
+    in the same soonest-first order as the text report, from the
+    same shared snapshot, so the export can never disagree with
+    it.
+    """
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["generated_at", "endpoint", "expires_at",
+                     "days_remaining", "warn_days", "text"])
+    generated = time.strftime(
+        "%Y-%m-%d %H:%M:%S",
+        time.localtime(snapshot["generated_at"]))
+    for row in snapshot["endpoints"]:
+        expires_at = row["expires_at"]
+        days = row["days_remaining"]
+        writer.writerow([
+            generated, row["name"],
+            "" if expires_at is None else expires_at,
+            "" if days is None else days,
+            row["warn_days"],
+            row["text"],
+        ])
+    return out.getvalue()
+
+
+def render_cert_expiry_report_json(snapshot):
+    """Render a cert-expiry snapshot as JSON: the generation time,
+    one object per endpoint (the full snapshot row), and the
+    summary counts — the same payload `GET /api/cert-expiry`
+    serves, so the export can never disagree with it."""
+    return json.dumps(cert_expiry_report_payload(snapshot),
+                      indent=2) + "\n"
+
+
 def latency_p95_summary(snapshot):
     """Summary counts for a latency-p95 snapshot: alerting, within
     threshold, no data (a threshold but no recorded latencies in
