@@ -306,6 +306,73 @@ def endpoint_latency_p95_alert_text(history, ep, now=None,
     return f"p95 {p95:.1f} / {threshold:g} ms"
 
 
+def endpoint_latency_p99_alert(history, ep, now=None, window_hours=24):
+    """The endpoint's p99 latency-alert state, or no alert.
+
+    Returns {"alert", "p99_ms", "threshold_ms"}: the windowed p99
+    over the last `window_hours` hours (24 by default, the same
+    `History.latency_percentiles` the API reports and the
+    dashboard's percentiles column reads), the endpoint's
+    `latency_p99_threshold_ms`, and whether the p99 exceeds the
+    threshold. No threshold means no alert, ever; a threshold
+    with no recorded latencies in the window means no alert
+    either — no data is not a slowdown. The alert is advisory:
+    it never changes the endpoint's status, like a cert-expiry
+    warning, an SLA breach, or the p95 alert. Shared by the API
+    and the dashboard, so the two can never disagree — and the
+    p99 is judged over the same window as the p95, so the two
+    alert columns can never disagree about the window either.
+    """
+    threshold = ep.get("latency_p99_threshold_ms")
+    pct = history.latency_percentiles(
+        ep["name"], seconds=window_hours * 3600, now=now)
+    p99 = pct["p99"] if pct is not None else None
+    return {
+        "alert": (threshold is not None and p99 is not None
+                  and p99 > threshold),
+        "p99_ms": p99,
+        "threshold_ms": threshold,
+    }
+
+
+def endpoint_latency_p99_alert_text(history, ep, now=None,
+                                    latency_p99_alerts=None,
+                                    window_hours=24):
+    """The endpoint's p99 latency alert, or "-".
+
+    "ALERT 2012.3 > 1500 ms" when the windowed p99 over the last
+    `window_hours` hours (24 by default) exceeds the endpoint's
+    `latency_p99_threshold_ms`;
+    "p99 210.0 / 1500 ms" when it has a threshold and the p99 is
+    inside it; "1500 ms (no data)" when it has a threshold but no
+    recorded latencies in the window yet; "-" when it has no
+    threshold. From the same `endpoint_latency_p99_alert` the API
+    reads, so the dashboard and the API can never disagree. When
+    `latency_p99_alerts` carries a record for this endpoint and
+    the alert is currently firing, the time its breach alert
+    fired is appended ("ALERT 2012.3 > 1500 ms alerted 12:30"); a
+    static snapshot carries no alert records, so it shows just
+    the alert.
+    """
+    state = endpoint_latency_p99_alert(history, ep, now=now,
+                                       window_hours=window_hours)
+    threshold = state["threshold_ms"]
+    if threshold is None:
+        return "-"
+    p99 = state["p99_ms"]
+    if p99 is None:
+        return f"{threshold:g} ms (no data)"
+    if state["alert"]:
+        text = f"ALERT {p99:.1f} > {threshold:g} ms"
+        alert = (latency_p99_alerts or {}).get(ep["name"]) or {}
+        alerted = alert.get("alerted_at")
+        if alerted is not None:
+            text += (" alerted " + time.strftime(
+                "%H:%M", time.localtime(alerted)))
+        return text
+    return f"p99 {p99:.1f} / {threshold:g} ms"
+
+
 def endpoint_latency_budget_text(ep):
     """The endpoint's latency budget, or "-".
 
@@ -437,7 +504,9 @@ def endpoint_maintenance_text(ep):
 def status_snapshot(history, endpoints, now=None,
                     status_page_sources=None, sla_alerts=None,
                     cert_alerts=None, alert_records=None,
-                    latency_p95_alerts=None, latency_p95_window_hours=24):
+                    latency_p95_alerts=None,
+                    latency_p99_alerts=None,
+                    latency_p95_window_hours=24):
     """Machine-readable status for every endpoint: the same data the
     dashboard renders, as plain JSON-friendly values.
 
@@ -486,7 +555,16 @@ def status_snapshot(history, endpoints, now=None,
     crossing, or None when it has not fired — a record only
     counts while the alert is still firing, since a p95 that
     falls back below its threshold re-arms and drops the
-    record), "last_error" (the error string of the most
+    record), "latency_p99_threshold_ms" (the p99 threshold in ms
+    the endpoint's windowed p99 must stay within — measured over
+    the same window as the p95, see `latency_p95_window_hours`
+    above — or None when it has none), "latency_p99_alert"
+    (True when that p99 exceeds the threshold — advisory only,
+    the endpoint stays UP; False when it has no threshold, no
+    recorded latencies, or the p99 is inside the threshold), and
+    "latency_p99_alerted_at" (the epoch second the p99 breach
+    alert fired for the current crossing, or None when it has
+    not fired — same re-arm rule as the p95), "last_error" (the error string of the most
     recent failed check that actually ran — skipped and maintenance
     rounds do not count — or None when the endpoint never failed;
     it stays after a later success, so it answers "why did it last
@@ -646,6 +724,15 @@ def status_snapshot(history, endpoints, now=None,
         p95_alert = (latency_p95_alerts or {}).get(name) or {}
         p95_alerted_at = (p95_alert.get("alerted_at")
                           if p95_state["alert"] else None)
+        # The p99 breach alert for the current crossing, over the
+        # same window as the p95: only a record for an alert that
+        # is still firing counts — the same re-arm rule as the
+        # p95, so a stale record shows no alert time.
+        p99_state = endpoint_latency_p99_alert(
+            history, ep, now=now, window_hours=p95_window)
+        p99_alert = (latency_p99_alerts or {}).get(name) or {}
+        p99_alerted_at = (p99_alert.get("alerted_at")
+                          if p99_state["alert"] else None)
         out.append({
             "name": name,
             "status": status,
@@ -683,6 +770,10 @@ def status_snapshot(history, endpoints, now=None,
             "latency_p95_window_hours": p95_window,
             "latency_p95_alert": p95_state["alert"],
             "latency_p95_alerted_at": p95_alerted_at,
+            "latency_p99_threshold_ms": ep.get(
+                "latency_p99_threshold_ms"),
+            "latency_p99_alert": p99_state["alert"],
+            "latency_p99_alerted_at": p99_alerted_at,
             "latency_percentiles": history.latency_percentiles(
                 name, seconds=p95_window * 3600, now=now),
             "last_error": history.last_error(name),
@@ -973,6 +1064,55 @@ def latency_p95_snapshot(history, endpoints, now=None, window_hours=24,
             "endpoints": rows}
 
 
+def latency_p99_snapshot(history, endpoints, now=None, window_hours=24,
+                         uniform_window_hours=None):
+    """p99 latency alert state per endpoint, as a JSON-ready dict.
+
+    The p99 twin of `latency_p95_snapshot`: each endpoint row has
+    "name", "p99_ms" (the windowed p99 over the endpoint's
+    window — its own `latency_p95_window_hours` when it sets
+    one, else the `window_hours` default, 24 by default — or
+    None when no latencies were recorded in the window),
+    "window_hours" (that endpoint's window), "threshold_ms"
+    (the endpoint's `latency_p99_threshold_ms`, or None),
+    "alert" (True when the p99 exceeds the threshold), and
+    "text" — the same `endpoint_latency_p99_alert_text` the
+    dashboard and the static status page read, so the digest can
+    never disagree with them ("ALERT 2012.3 > 1500 ms",
+    "p99 210.0 / 1500 ms", "1500 ms (no data)", "-").
+    `uniform_window_hours`, when given, overrides every
+    endpoint's window, like the p95 snapshot's. Rows are sorted
+    alerting first (worst overage first), then the rest in
+    config order. `now` pins the window; it defaults to the
+    current time.
+    """
+    ref = time.time() if now is None else now
+    rows = []
+    for ep in endpoints:
+        row_window = (uniform_window_hours if uniform_window_hours
+                      is not None
+                      else endpoint_p95_window_hours(ep, window_hours))
+        state = endpoint_latency_p99_alert(history, ep, now=ref,
+                                           window_hours=row_window)
+        rows.append({
+            "name": ep["name"],
+            "p99_ms": state["p99_ms"],
+            "window_hours": row_window,
+            "threshold_ms": state["threshold_ms"],
+            "alert": state["alert"],
+            "text": endpoint_latency_p99_alert_text(
+                history, ep, now=ref, window_hours=row_window),
+        })
+    rows.sort(key=lambda row: (
+        not row["alert"],
+        -(row["p99_ms"] - row["threshold_ms"])
+        if row["alert"] else 0))
+    top_window = (uniform_window_hours if uniform_window_hours
+                  is not None else window_hours)
+    return {"generated_at": ref, "window_hours": top_window,
+            "endpoints": rows}
+
+
 def render_cert_expiry_report(snapshot):
     """Render a cert-expiry snapshot as plain text.
 
@@ -1026,6 +1166,25 @@ def latency_p95_summary(snapshot):
         elif row["alert"]:
             alerting += 1
         elif row["p95_ms"] is None:
+            no_data += 1
+        else:
+            within += 1
+    return {"alerting": alerting, "within_threshold": within,
+            "no_data": no_data, "no_threshold": no_threshold}
+
+
+def latency_p99_summary(snapshot):
+    """Summary counts for a latency-p99 snapshot: alerting, within
+    threshold, no data (a threshold but no recorded latencies in
+    the snapshot's window), and no threshold. The digest reads
+    this, so its counts can never disagree with the snapshot."""
+    alerting = within = no_data = no_threshold = 0
+    for row in snapshot["endpoints"]:
+        if row["threshold_ms"] is None:
+            no_threshold += 1
+        elif row["alert"]:
+            alerting += 1
+        elif row["p99_ms"] is None:
             no_data += 1
         else:
             within += 1
@@ -1251,6 +1410,14 @@ def render_metrics(history, endpoints, now=None,
       Skipped and maintenance checks never ran and are excluded;
       failed checks count. Omitted when there are no recorded
       latencies in the window.
+    - ``healthcheck_latency_p99_alert`` (gauge): 1 when the
+      endpoint's windowed p99 exceeds its
+      ``latency_p99_threshold_ms``, 0 when it is inside it — from
+      the same ``endpoint_latency_p99_alert`` GET /api/status
+      reads as ``latency_p99_alert``, over the same window, so
+      the gauge and the API can never disagree. Omitted when the
+      endpoint has no threshold or no recorded latencies in the
+      window — no data is not a breach.
     - ``healthcheck_checks_total`` (counter): total checks that ran,
       split by ``result="success"`` / ``"failure"``. Skipped and
       maintenance checks never ran and are not counted; an
@@ -1374,6 +1541,25 @@ def render_metrics(history, endpoints, now=None,
                      f"{summary['sum']}")
         lines.append(f'healthcheck_latency_ms_count{{name="{name}"}} '
                      f"{summary['count']}")
+    lines.append("# HELP healthcheck_latency_p99_alert Whether the "
+                 "endpoint's windowed p99 latency exceeds its "
+                 "latency_p99_threshold_ms (1) or is inside it (0), "
+                 "over the endpoint's p95 window (the configured "
+                 f"default, {latency_p95_window_hours:g} hours, unless "
+                 "the endpoint sets its own "
+                 "latency_p95_window_hours).")
+    lines.append("# TYPE healthcheck_latency_p99_alert gauge")
+    for ep in endpoints:
+        ep_window = endpoint_p95_window_hours(
+            ep, latency_p95_window_hours)
+        state = endpoint_latency_p99_alert(
+            history, ep, now=now, window_hours=ep_window)
+        if state["threshold_ms"] is None or state["p99_ms"] is None:
+            continue
+        name = _prom_label(ep["name"])
+        lines.append(
+            f'healthcheck_latency_p99_alert{{name="{name}"}} '
+            f"{1 if state['alert'] else 0}")
     lines.append("# HELP healthcheck_checks_total Total checks that ran, "
                  "by result.")
     lines.append("# TYPE healthcheck_checks_total counter")
@@ -1447,6 +1633,7 @@ def render_dashboard(history, endpoints, now=None,
                      status_page_sources=None, sla_alerts=None,
                      cert_alerts=None, alert_records=None,
                      latency_p95_alerts=None,
+                     latency_p99_alerts=None,
                      latency_p95_window_hours=24):
     """Render the dashboard HTML.
 
@@ -1516,7 +1703,14 @@ def render_dashboard(history, endpoints, now=None,
     inside it, "-" when it has no threshold), from the same
     `endpoint_latency_p95_alert_text` the API's
     `latency_p95_alert` field reads, so the two can never
-    disagree.
+    disagree. The Latency p99 alert column right after it is the
+    endpoint's p99 latency-alert state ("ALERT 2012.3 > 1500 ms"
+    when the windowed p99 crosses its `latency_p99_threshold_ms`,
+    "p99 210.0 / 1500 ms" when it is inside it, "-" when it has
+    no threshold), from the same `endpoint_latency_p99_alert_text`
+    the API's `latency_p99_alert` field reads, over the same
+    window as the p95 — so the two alert columns can never
+    disagree about the window.
     """
     uptime_snap = {row["name"]: row for row in uptime_snapshot(
         history, endpoints, now=now)["endpoints"]}
@@ -1563,6 +1757,10 @@ def render_dashboard(history, endpoints, now=None,
                 ep, latency_p95_window_hours))
         p95_alert_text = endpoint_latency_p95_alert_text(
             history, ep, now=now, latency_p95_alerts=latency_p95_alerts,
+            window_hours=endpoint_p95_window_hours(
+                ep, latency_p95_window_hours))
+        p99_alert_text = endpoint_latency_p99_alert_text(
+            history, ep, now=now, latency_p99_alerts=latency_p99_alerts,
             window_hours=endpoint_p95_window_hours(
                 ep, latency_p95_window_hours))
         budget_text = endpoint_latency_budget_text(ep)
@@ -1665,12 +1863,13 @@ def render_dashboard(history, endpoints, now=None,
             f"<td>{retries_text}</td>"
             f"<td>{pct_text}</td>"
             f"<td>{html.escape(p95_alert_text)}</td>"
+            f"<td>{html.escape(p99_alert_text)}</td>"
             f"<td>{latency_sparkline(history, name)}</td>"
             f"<td>{html.escape(endpoint_last_error_text(history, name))}</td>"
             f"<td>{html.escape(sla_text)}</td>"
             f"<td>{last}</td></tr>"
         )
-    body = "\n".join(rows) or "<tr><td colspan=\"26\">No endpoints configured.</td></tr>"
+    body = "\n".join(rows) or "<tr><td colspan=\"28\">No endpoints configured.</td></tr>"
     if status_page_sources:
         items = "".join(
             f"<li>{html.escape(src['label'])} — "
@@ -1684,14 +1883,15 @@ def render_dashboard(history, endpoints, now=None,
 <html><head><meta charset="utf-8"><title>healthcheck</title>
 <style>body{{font-family:sans-serif;max-width:720px;margin:2em auto}}table{{border-collapse:collapse;width:100%}}th,td{{border:1px solid #ccc;padding:6px 10px;text-align:left}}.up{{color:green;font-weight:bold}}.down{{color:red;font-weight:bold}}.skipped{{color:#b8860b;font-weight:bold}}.maintenance{{color:#6a5acd;font-weight:bold}}</style>
 </head><body><h1>healthcheck</h1>
-<table><tr><th>Endpoint</th><th>Status</th><th>Down since</th><th>Fail streak</th><th>Alert at</th><th>Cooldown</th><th>Method</th><th>Headers</th><th>HTTP status</th><th>Cert expires</th><th>Depends on</th><th>Maintenance</th><th>Uptime</th><th>Uptime 24h</th><th>Uptime 7d</th><th>Uptime 30d</th><th>Downtime 30d</th><th>Latency</th><th>Latency budget</th><th>Check every</th><th>Retries</th><th>Latency p50 / p95 / p99</th><th>Latency p95 alert</th><th>Latency history</th><th>Last error</th><th>SLA breach</th><th>Last check</th></tr>
+<table><tr><th>Endpoint</th><th>Status</th><th>Down since</th><th>Fail streak</th><th>Alert at</th><th>Cooldown</th><th>Method</th><th>Headers</th><th>HTTP status</th><th>Cert expires</th><th>Depends on</th><th>Maintenance</th><th>Uptime</th><th>Uptime 24h</th><th>Uptime 7d</th><th>Uptime 30d</th><th>Downtime 30d</th><th>Latency</th><th>Latency budget</th><th>Check every</th><th>Retries</th><th>Latency p50 / p95 / p99</th><th>Latency p95 alert</th><th>Latency p99 alert</th><th>Latency history</th><th>Last error</th><th>SLA breach</th><th>Last check</th></tr>
 {body}</table>
 {incidents_html}{sources_html}<p>Rendered {time.strftime('%Y-%m-%d %H:%M:%S')} — reload to update.</p></body></html>"""
 
 
 def make_handler(history, endpoints, status_page_sources=None,
                  sla_alerts=None, cert_alerts=None, alert_records=None,
-                 latency_p95_alerts=None, latency_p95_window=None):
+                 latency_p95_alerts=None, latency_p99_alerts=None,
+                 latency_p95_window=None):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path == "/api/status":
@@ -1702,6 +1902,7 @@ def make_handler(history, endpoints, status_page_sources=None,
                                     cert_alerts=cert_alerts,
                                     alert_records=alert_records,
                                     latency_p95_alerts=latency_p95_alerts,
+                                    latency_p99_alerts=latency_p99_alerts,
                                     latency_p95_window_hours=
                                     _resolve_p95_window(
                                         latency_p95_window))
@@ -1903,6 +2104,7 @@ def make_handler(history, endpoints, status_page_sources=None,
                 cert_alerts=cert_alerts,
                 alert_records=alert_records,
                 latency_p95_alerts=latency_p95_alerts,
+                latency_p99_alerts=latency_p99_alerts,
                 latency_p95_window_hours=_resolve_p95_window(
                     latency_p95_window)).encode("utf-8")
             self.send_response(200)
@@ -1920,6 +2122,7 @@ def make_handler(history, endpoints, status_page_sources=None,
 def serve(history, endpoints, host="127.0.0.1", port=8080,
           status_page_sources=None, sla_alerts=None, cert_alerts=None,
           alert_records=None, latency_p95_alerts=None,
+          latency_p99_alerts=None,
           latency_p95_window=None):
     """Serve the dashboard forever (Ctrl-C to stop).
 
@@ -1938,6 +2141,9 @@ def serve(history, endpoints, host="127.0.0.1", port=8080,
     `latency_p95_alerts` is the shared dict of p95-breach-alert
     records from the checker loop, so the dashboard and GET
     /api/status show when each p95 alert fired.
+    `latency_p99_alerts` is the shared dict of p99-breach-alert
+    records from the checker loop, so the dashboard and GET
+    /api/status show when each p99 alert fired.
     `latency_p95_window` is the shared {"hours": ...} dict the
     checker loop keeps in sync with the configured default p95
     window (see cli.run_forever), so the dashboard, GET
@@ -1953,5 +2159,6 @@ def serve(history, endpoints, host="127.0.0.1", port=8080,
                      cert_alerts=cert_alerts,
                      alert_records=alert_records,
                      latency_p95_alerts=latency_p95_alerts,
+                     latency_p99_alerts=latency_p99_alerts,
                      latency_p95_window=latency_p95_window))
     server.serve_forever()

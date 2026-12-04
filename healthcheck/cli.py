@@ -25,8 +25,9 @@ import signal
 import threading
 import time
 
-from .alerts import (CertExpiryAlerter, LatencyP95Alerter, SlaBreachAlerter,
-                      WebhookAlerter)
+from .alerts import (CertExpiryAlerter, LatencyP95Alerter,
+                     LatencyP99Alerter, SlaBreachAlerter,
+                     WebhookAlerter)
 from .checker import (check_endpoint_with_retry, maintenance_result,
                       normalize_headers, normalize_http_method,
                       skipped_result)
@@ -39,6 +40,7 @@ from .maintenance import (active_window, summarize_window,
                           validate_maintenance_windows)
 from .remote import fetch_remote_status
 from .server import (cert_expiry_snapshot, latency_p95_snapshot,
+                     latency_p99_snapshot,
                      render_cert_expiry_report,
                      render_downtime_report, render_latency_p95_report,
                      render_latency_p95_report_csv,
@@ -74,6 +76,7 @@ def load_config(path):
     validate_request_headers(endpoints)
     validate_latency_budgets(endpoints)
     validate_latency_p95_thresholds(endpoints)
+    validate_latency_p99_thresholds(endpoints)
     validate_latency_p95_window_overrides(endpoints)
     validate_cert_expiry_warnings(endpoints)
     validate_check_intervals(endpoints)
@@ -767,6 +770,32 @@ def validate_latency_p95_thresholds(endpoints):
                 f"not {value!r}")
 
 
+def validate_latency_p99_thresholds(endpoints):
+    """Reject bad `latency_p99_threshold_ms` entries at config load.
+
+    An endpoint may declare a p99 latency threshold in
+    milliseconds: when the windowed p99 over the endpoint's
+    window crosses it, the endpoint is in a latency-alert state
+    (advisory only — the endpoint stays UP, like a cert-expiry
+    warning or the p95 alert). Any endpoint type can set one,
+    and the value must be a positive number (an integer or a
+    float, not a bool, not a string). Raises ValueError with a
+    clear message; the monitor refuses to start rather than run
+    with a threshold it can never judge.
+    """
+    for ep in endpoints:
+        value = ep.get("latency_p99_threshold_ms")
+        if value is None:
+            continue
+        if (isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or value <= 0):
+            raise ValueError(
+                f"endpoint {ep['name']!r}: latency_p99_threshold_ms "
+                f"must be a positive number of milliseconds, "
+                f"not {value!r}")
+
+
 def validate_latency_p95_window_hours(value):
     """Validate a `latency_p95_window_hours` value: a positive
     number of hours (an integer or a float, not a bool, not a
@@ -951,6 +980,64 @@ def apply_latency_p95_threshold_overrides(cfg, args):
                 f"--latency-p95-threshold names unknown endpoint "
                 f"{name!r}")
         by_name[name]["latency_p95_threshold_ms"] = value
+
+
+def parse_latency_p99_threshold(spec):
+    """Parse a --latency-p99-threshold NAME=MS spec.
+
+    The name is an endpoint in the config; the threshold is the
+    p99 latency in milliseconds (over the endpoint's window)
+    above which the endpoint is in a latency-alert state. A spec
+    without '=', an empty name, or a threshold that is not a
+    positive number is rejected. Raises ValueError with a clear
+    message.
+    """
+    if "=" not in spec:
+        raise ValueError(
+            f"--latency-p99-threshold needs NAME=MS, got {spec!r}")
+    name, threshold = spec.split("=", 1)
+    name = name.strip()
+    threshold = threshold.strip()
+    if not name or not threshold:
+        raise ValueError(
+            f"--latency-p99-threshold needs a non-empty name and "
+            f"threshold, got {spec!r}")
+    try:
+        value = float(threshold)
+    except ValueError:
+        raise ValueError(
+            f"--latency-p99-threshold threshold must be a number, "
+            f"got {threshold!r}") from None
+    if value <= 0:
+        raise ValueError(
+            f"--latency-p99-threshold threshold must be a positive "
+            f"number of milliseconds, got {threshold!r}")
+    return name, value
+
+
+def apply_latency_p99_threshold_overrides(cfg, args):
+    """Apply --latency-p99-threshold flags to the config's endpoints.
+
+    Each flag sets (or replaces) the endpoint's
+    `latency_p99_threshold_ms` — the flag wins over the config
+    file, like --latency-p95-threshold does for its setting. A
+    flag naming an endpoint that is not in the config is
+    rejected, so a typo does not silently do nothing. `args` may
+    be a namespace without the attribute (tests build their own)
+    — then there is nothing to apply. Raises ValueError with a
+    clear message.
+    """
+    specs = getattr(args, "latency_p99_threshold", None) or []
+    if not specs:
+        return
+    by_name = {ep["name"]: ep for ep in cfg.get("endpoints", [])}
+    for spec in specs:
+        name, value = parse_latency_p99_threshold(spec)
+        if name not in by_name:
+            raise ValueError(
+                f"--latency-p99-threshold names unknown endpoint "
+                f"{name!r}")
+        by_name[name]["latency_p99_threshold_ms"] = value
 
 
 def parse_latency_p95_window(spec):
@@ -1317,6 +1404,27 @@ def make_latency_p95_alerter(cfg, args, records=None):
         window_hours=latency_p95_window_hours(cfg, args))
 
 
+def make_latency_p99_alerter(cfg, args, records=None):
+    """A LatencyP99Alerter for the configured webhook, or None if
+    there is nowhere to send one.
+
+    The same webhook routing as state-change, SLA breach,
+    cert-expiry, and p95 alerts: the global `webhook_url` (or
+    --webhook-url) plus each endpoint's own `webhook` URL. With
+    no URL anywhere there is no alerter — the breach still shows
+    on the dashboard and in GET /api/status, it just cannot be
+    POSTed anywhere. The p99 is judged over the same window as
+    the p95 (see `latency_p95_window_hours`).
+    """
+    url = webhook_url(cfg, args) if args is not None else cfg.get("webhook_url")
+    routes = endpoint_webhooks(cfg)
+    if not url and not routes:
+        return None
+    return LatencyP99Alerter(
+        url, routes=routes, records=records,
+        window_hours=latency_p95_window_hours(cfg, args))
+
+
 def flap_threshold(cfg, args):
     """Consecutive failures that confirm an outage, or the default.
 
@@ -1672,7 +1780,8 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
                  reload_requested=None, max_rounds=None,
                  live_endpoints=None, live_sources=None, sla_alerts=None,
                  cert_alerts=None, alert_records=None,
-                 latency_p95_alerts=None, latency_p95_window=None):
+                 latency_p95_alerts=None, latency_p99_alerts=None,
+                 latency_p95_window=None):
     """Check rounds until `stop` is set; returns the config in effect
     when the loop ends.
 
@@ -1723,7 +1832,13 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
     `latency_p95_alerts`, when given, is the shared dict the
     dashboard server reads to show when each alert fired — a
     p95 that falls back below its threshold re-arms, so the next
-    crossing fires again. `alert_records`,
+    crossing fires again. The same round also checks p99 latency
+    the same way: an endpoint whose windowed p99 crossed its
+    `latency_p99_threshold_ms` fires one webhook alert for the
+    crossing (see `LatencyP99Alerter`), and
+    `latency_p99_alerts`, when given, is the shared dict the
+    dashboard server reads to show when each p99 alert fired.
+    `alert_records`,
     when given, is the same for down alerts: the shared dict the
     alerter writes its last-down-alert times into, so the
     dashboard and GET /api/status show when each endpoint last
@@ -1737,6 +1852,8 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
     sla_alerter = make_sla_alerter(cfg, args, records=sla_alerts)
     latency_p95_alerter = make_latency_p95_alerter(
         cfg, args, records=latency_p95_alerts)
+    latency_p99_alerter = make_latency_p99_alerter(
+        cfg, args, records=latency_p99_alerts)
     # One detector for the life of a config: the consecutive failure
     # count must survive across rounds.
     detector = FlapDetector(flap_threshold(cfg, args))
@@ -1758,6 +1875,7 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
                         apply_expect_status_overrides(new_cfg, args)
                         apply_max_latency_overrides(new_cfg, args)
                         apply_latency_p95_threshold_overrides(new_cfg, args)
+                        apply_latency_p99_threshold_overrides(new_cfg, args)
                         apply_latency_p95_window_overrides(new_cfg, args)
                         apply_check_interval_overrides(new_cfg, args)
                         apply_alert_threshold_overrides(new_cfg, args)
@@ -1785,6 +1903,8 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
                         new_cfg, args, records=sla_alerts)
                     latency_p95_alerter = make_latency_p95_alerter(
                         new_cfg, args, records=latency_p95_alerts)
+                    latency_p99_alerter = make_latency_p99_alerter(
+                        new_cfg, args, records=latency_p99_alerts)
                     detector = FlapDetector(flap_threshold(new_cfg, args))
                     state_cfg = new_cfg
                     # New endpoints and new intervals apply from the
@@ -1832,12 +1952,13 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
                 # sendmail); when SMTP delivery ran, success or failure
                 # is already logged by the sender. The digest also
                 # carries a certificate-expiry section, an SLA
-                # breach section, and a latency-p95 alert section,
-                # all built from the same snapshots the
-                # --cert-expiry-report and --sla-report print and
-                # the dashboard's Latency p95 alert column reads,
-                # so they can never disagree with them — a
-                # certificate, a breach, or a p95 over its
+                # breach section, and latency-p95 and latency-p99
+                # alert sections, all built from the same snapshots
+                # the --cert-expiry-report and --sla-report print
+                # and the dashboard's Latency p95 and p99 alert
+                # columns read, so they can never disagree with
+                # them — a
+                # certificate, a breach, or a p95 or p99 over its
                 # threshold on its own never triggers a send, so a
                 # quiet window still sends nothing.
                 current_down = [ep["name"] for ep in endpoints
@@ -1847,6 +1968,10 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
                     cert_expiry=cert_expiry_snapshot(history, endpoints),
                     sla_breach=sla_snapshot(history, endpoints),
                     latency_p95=latency_p95_snapshot(
+                        history, endpoints,
+                        window_hours=latency_p95_window_hours(
+                            state_cfg, args)),
+                    latency_p99=latency_p99_snapshot(
                         history, endpoints,
                         window_hours=latency_p95_window_hours(
                             state_cfg, args)))
@@ -1867,6 +1992,11 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
                 # its threshold; a sustained breach does not
                 # re-fire, and a recovered p95 re-arms.
                 latency_p95_alerter.maybe_alert(history, endpoints)
+            if latency_p99_alerter is not None:
+                # One webhook per endpoint whose p99 just crossed
+                # its threshold; a sustained breach does not
+                # re-fire, and a recovered p99 re-arms.
+                latency_p99_alerter.maybe_alert(history, endpoints)
             save_history(history, path)
             rounds += 1
             if max_rounds is not None and rounds >= max_rounds:
@@ -1916,6 +2046,10 @@ def run_forever(cfg, host, port, args=None, config_path=None):
     # shared with the dashboard server so it can show when each
     # alert fired.
     latency_p95_alerts = {}
+    # P99 latency breach alerts fired for the current crossing,
+    # shared with the dashboard server so it can show when each
+    # alert fired.
+    latency_p99_alerts = {}
     # The configured p95 lookback window, shared with the
     # dashboard server: the checker loop keeps it in sync across
     # SIGHUP reloads, so the dashboard, GET /api/status, and GET
@@ -1933,6 +2067,7 @@ def run_forever(cfg, host, port, args=None, config_path=None):
                 "cert_alerts": cert_alerts,
                 "alert_records": alert_records,
                 "latency_p95_alerts": latency_p95_alerts,
+                "latency_p99_alerts": latency_p99_alerts,
                 "latency_p95_window": latency_p95_window},
         name="checker", daemon=True)
     thread.start()
@@ -1945,6 +2080,7 @@ def run_forever(cfg, host, port, args=None, config_path=None):
               status_page_sources=live_sources, sla_alerts=sla_alerts,
               cert_alerts=cert_alerts, alert_records=alert_records,
               latency_p95_alerts=latency_p95_alerts,
+              latency_p99_alerts=latency_p99_alerts,
               latency_p95_window=latency_p95_window)
     except KeyboardInterrupt:
         stop.set()
@@ -2020,6 +2156,17 @@ def main(argv=None):
                              "last 24 hours exceeds MS milliseconds "
                              "(overrides the config file's "
                              "latency_p95_threshold_ms for that "
+                             "endpoint; repeatable) — advisory only, "
+                             "the endpoint stays UP, and one webhook "
+                             "alert fires per crossing when a webhook "
+                             "is configured")
+    parser.add_argument("--latency-p99-threshold", default=None,
+                        action="append", metavar="NAME=MS",
+                        help="raise a latency alert for the named "
+                             "endpoint when its p99 latency over the "
+                             "endpoint's window exceeds MS milliseconds "
+                             "(overrides the config file's "
+                             "latency_p99_threshold_ms for that "
                              "endpoint; repeatable) — advisory only, "
                              "the endpoint stays UP, and one webhook "
                              "alert fires per crossing when a webhook "
@@ -2133,6 +2280,15 @@ def main(argv=None):
                              "Needs a webhook URL in the config (or "
                              "--webhook-url) or a per-endpoint webhook "
                              "— with none configured, nothing is sent")
+    parser.add_argument("--latency-p99-alert", action="store_true",
+                        help="fire a webhook alert for every endpoint "
+                             "whose windowed p99 latency over its window "
+                             "is above its "
+                             "latency_p99_threshold_ms and exit (one "
+                             "alert per endpoint per invocation). "
+                             "Needs a webhook URL in the config (or "
+                             "--webhook-url) or a per-endpoint webhook "
+                             "— with none configured, nothing is sent")
     parser.add_argument("--cert-expiry-alert", action="store_true",
                         help="fire a webhook alert for every endpoint "
                              "whose TLS certificate is inside its "
@@ -2222,6 +2378,7 @@ def main(argv=None):
         apply_expect_status_overrides(cfg, args)
         apply_max_latency_overrides(cfg, args)
         apply_latency_p95_threshold_overrides(cfg, args)
+        apply_latency_p99_threshold_overrides(cfg, args)
         apply_latency_p95_window_overrides(cfg, args)
         apply_check_interval_overrides(cfg, args)
         apply_alert_threshold_overrides(cfg, args)
@@ -2386,6 +2543,23 @@ def main(argv=None):
                       f"{payload['threshold_ms']:.1f} ms")
         else:
             print("No latency p95 breaches to alert on.")
+        return 0
+    if args.latency_p99_alert:
+        path = history_path(cfg, args)
+        history = load_history(path, maxlen=cfg.get("history", 100))
+        p99_alerter = make_latency_p99_alerter(cfg, args)
+        if p99_alerter is None:
+            print("No webhook configured; no latency p99 alert sent.")
+            return 0
+        sent = p99_alerter.maybe_alert(history, cfg.get("endpoints", []))
+        if sent:
+            for payload in sent:
+                print(f"Latency p99 alert sent for "
+                      f"{payload['endpoint']}: p99 "
+                      f"{payload['p99_ms']:.1f} ms above threshold "
+                      f"{payload['threshold_ms']:.1f} ms")
+        else:
+            print("No latency p99 breaches to alert on.")
         return 0
     if args.cert_expiry_alert:
         path = history_path(cfg, args)

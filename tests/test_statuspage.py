@@ -455,7 +455,8 @@ class RenderTests(unittest.TestCase):
         self.assertIn(
             "<th>Latency</th><th>Latency budget</th><th>Check every</th>"
             "<th>Retries</th><th>Latency p50 / p95 / p99</th>"
-            "<th>Latency p95 alert</th><th>Latency history</th>",
+            "<th>Latency p95 alert</th><th>Latency p99 alert</th>"
+            "<th>Latency history</th>",
             page)
         self.assertIn("<td>20.0 / 30.0 / 30.0 ms</td>", page)
         # ghost's row ends Latency / budget / interval / retries /
@@ -500,7 +501,8 @@ class RenderTests(unittest.TestCase):
             now=BASE + 200)
         self.assertIn(
             "<th>Latency p50 / p95 / p99</th>"
-            "<th>Latency p95 alert</th><th>Latency history</th>",
+            "<th>Latency p95 alert</th><th>Latency p99 alert</th>"
+            "<th>Latency history</th>",
             page)
         self.assertIn("<td>ALERT 30.0 &gt; 25 ms</td>", page)
         self.assertIn("<td>p95 30.0 / 400 ms</td>", page)

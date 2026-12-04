@@ -13,15 +13,21 @@ certificate, and the alert shows on the dashboard and in
 GET /api/status too. An endpoint whose p95 latency over the last
 24 hours crosses its `latency_p95_threshold_ms` fires one webhook
 alert per crossing, and the alert shows on the dashboard and in
-GET /api/status — advisory only, it stays UP.
+GET /api/status — advisory only, it stays UP. An endpoint whose
+p99 latency over the same window crosses its
+`latency_p99_threshold_ms` fires one webhook alert per crossing
+too, and that alert shows on the dashboard and in GET
+/api/status as well.
 """
 
-__version__ = "0.83.0"
+__version__ = "0.84.0"
 
-from .alerts import (CertExpiryAlerter, LatencyP95Alerter, SlaBreachAlerter,
+from .alerts import (CertExpiryAlerter, LatencyP95Alerter,
+                     LatencyP99Alerter, SlaBreachAlerter,
                      WebhookAlerter, alert_payload,
                      cert_expiry_alert_payload,
-                     latency_p95_breach_payload, post_alert,
+                     latency_p95_breach_payload,
+                     latency_p99_breach_payload, post_alert,
                      sla_breach_payload)
 
 from .checker import (ALLOWED_HTTP_METHODS, DEFAULT_CERT_EXPIRY_WARN_DAYS,
@@ -35,16 +41,19 @@ from .cli import (apply_alert_cooldown_overrides,
                   apply_check_interval_overrides, apply_max_latency_overrides,
                   apply_latency_p95_threshold_overrides,
                   apply_latency_p95_window_overrides,
+                  apply_latency_p99_threshold_overrides,
                   dry_run_check, endpoint_alert_cooldown,
                   endpoint_alert_threshold, endpoint_interval,
                   format_check_line, install_reload_handler,
                   latency_p95_window_hours, load_status_page_source,
                   make_cert_alerter,
-                  make_latency_p95_alerter, make_sla_alerter,
+                  make_latency_p95_alerter, make_latency_p99_alerter,
+                  make_sla_alerter,
                   merged_status_page_sources, monitor_loop,
                   parse_alert_cooldown, parse_alert_threshold,
                   parse_check_interval,
                   parse_latency_p95_threshold, parse_latency_p95_window,
+                  parse_latency_p99_threshold,
                   parse_max_latency,
                   reload_config, resolve_alert_cooldowns,
                   resolve_alert_thresholds,
@@ -55,10 +64,12 @@ from .cli import (apply_alert_cooldown_overrides,
                   validate_latency_budgets, validate_latency_p95_thresholds,
                   validate_latency_p95_window_hours,
                   validate_latency_p95_window_overrides,
+                  validate_latency_p99_thresholds,
                   validate_request_headers,
                   validate_retry_settings, validate_status_page_sources)
 from .digest import (DEFAULT_DIGEST_INTERVAL_SECONDS, DigestAlerter,
                      build_digest, cert_expiry_summary,
+                     latency_p99_summary, latency_p95_summary,
                      render_digest_email, resolve_smtp_config,
                      send_digest_email, validate_digest_config)
 from .flap import DEFAULT_THRESHOLD, FlapDetector, FlapOutcome
@@ -73,12 +84,15 @@ from .server import (cert_expiry_snapshot, endpoint_cert_expiry_text,
                      endpoint_http_status_text, endpoint_latency_budget_text,
                      endpoint_latency_p95_alert,
                      endpoint_latency_p95_alert_text,
+                     endpoint_latency_p99_alert,
+                     endpoint_latency_p99_alert_text,
                      endpoint_check_interval_text, endpoint_method_text,
                      endpoint_p95_window_hours,
                      endpoint_retries_text,
                      format_duration, incidents_snapshot,
                      latency_p95_report_payload, latency_p95_snapshot,
-                     latency_p95_summary, latency_sparkline,
+                     latency_p95_summary, latency_p99_snapshot,
+                     latency_p99_summary, latency_sparkline,
                      render_cert_expiry_report,
                      render_downtime_report, render_latency_p95_report,
                      render_latency_p95_report_csv,
@@ -106,10 +120,12 @@ __all__ = [
     "DEFAULT_THRESHOLD",
     "History",
     "LatencyP95Alerter",
+    "LatencyP99Alerter",
     "active_window",
     "apply_alert_cooldown_overrides",
     "apply_alert_threshold_overrides",
     "apply_check_interval_overrides",
+    "apply_latency_p99_threshold_overrides",
     "apply_max_latency_overrides",
     "breaches",
     "build_digest",
@@ -131,6 +147,8 @@ __all__ = [
     "endpoint_http_status_text",
     "endpoint_interval",
     "endpoint_latency_budget_text",
+    "endpoint_latency_p99_alert",
+    "endpoint_latency_p99_alert_text",
     "endpoint_method_text",
     "endpoint_p95_window_hours",
     "endpoint_retries_text",
@@ -149,9 +167,13 @@ __all__ = [
     "latency_p95_snapshot",
     "latency_p95_summary",
     "latency_p95_window_hours",
+    "latency_p99_breach_payload",
+    "latency_p99_snapshot",
+    "latency_p99_summary",
     "maintenance_result",
     "make_cert_alerter",
     "make_latency_p95_alerter",
+    "make_latency_p99_alerter",
     "normalize_headers",
     "normalize_http_method",
     "make_sla_alerter",
@@ -203,6 +225,7 @@ __all__ = [
     "validate_digest_config",
     "validate_http_methods",
     "validate_latency_budgets",
+    "validate_latency_p99_thresholds",
     "validate_request_headers",
     "validate_retry_settings",
     "validate_sla_targets",

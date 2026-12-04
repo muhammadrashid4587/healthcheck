@@ -15,6 +15,7 @@
         }
       ],
       "latency_p95_threshold_ms": 400,
+      "latency_p99_threshold_ms": 900,
       "latency_p95_window_hours": 1,
       "max_latency_ms": 500,
       "name": "example",

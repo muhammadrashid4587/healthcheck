@@ -91,6 +91,32 @@ endpoint, and serves a small status dashboard over `http.server`.
   `--latency-p95-threshold NAME=MS` (repeatable, flag wins); a
   bad value is rejected at config load, and a SIGHUP reload
   picks up changes.
+- Per-endpoint p99 latency alerts (`latency_p99_threshold_ms`):
+  the same as the p95 alert, for the tail: an endpoint can
+  declare the p99 latency it must stay within (e.g. 1500 ms);
+  when the p99 over the endpoint's window crosses it, the
+  endpoint is in a latency-alert state — advisory only, it stays
+  UP — and one webhook alert fires per crossing, to the
+  endpoint's own `webhook` URL when it has one, else the global
+  `webhook_url`; a sustained breach pages exactly once, and a
+  p99 that falls back below the threshold re-arms, so the next
+  crossing pages again. The p99 is judged over the same window
+  as the p95, so the two alert columns can never disagree about
+  the window — and the two thresholds are independent, so a tail
+  breach can alert while the p95 stays quiet, or the other way
+  round. Shown as `ALERT 2012.3 > 1500 ms` in the dashboard's
+  Latency p99 alert column (with the time the alert fired
+  appended), as `latency_p99_alert: true` in `GET /api/status`,
+  as a `healthcheck_latency_p99_alert` gauge (1 when breaching,
+  0 when inside) in `GET /metrics`, as its own section in the
+  digest, and as a column on the static status page.
+  `--latency-p99-alert` fires the same alerts once from the
+  command line and exits, for a cron job or a manual check — a
+  fresh process carries no record of an earlier crossing, so a
+  sustained breach pages again on the next run. Set in the
+  config file or with `--latency-p99-threshold NAME=MS`
+  (repeatable, flag wins); a bad value is rejected at config
+  load, and a SIGHUP reload picks up changes.
 - Dry-run mode (`--check [NAME]`): validate the config, run one
   check pass over every endpoint (or just the named one, with its
   dependencies), print the per-endpoint verdict — UP/DOWN with
@@ -828,6 +854,41 @@ normally without it.
   that is not in the config is rejected. A SIGHUP reload picks
   up `latency_p95_threshold_ms` changes from the edited file (a
   bad value keeps the running config), and re-applies the flags.
+- `latency_p99_threshold_ms` — the p99 latency in milliseconds
+  (optional, either type, e.g. `1500`) above which the endpoint
+  is in a latency-alert state: the windowed p99 over the same
+  window the p95 is judged over (24 hours by default — see
+  `latency_p95_window_hours` below; the same nearest-rank p99
+  the dashboard's latency percentiles column and `GET
+  /api/status` report) is compared against the threshold after
+  every check round, and while it sits above it the dashboard's
+  Latency p99 alert column shows `ALERT 2012.3 > 1500 ms` and
+  `GET /api/status` reports `latency_p99_alert: true` next to
+  `latency_p99_threshold_ms`. The alert is advisory only — the
+  endpoint stays UP, like the p95 alert — and one webhook alert
+  fires per crossing when a webhook is configured: the first
+  round that finds the p99 above the threshold POSTs a
+  `latency_p99_breach` payload (endpoint, p99, threshold, the
+  window, the most recent check time) to the endpoint's own
+  `webhook` URL when it has one, else the global `webhook_url`;
+  later rounds while the p99 stays above it do not re-fire, and
+  the alert re-arms — and the dashboard and `GET /api/status`
+  drop the alert time — as soon as a later round's p99 falls
+  back inside the threshold, so the next crossing fires again.
+  A failed delivery is logged and never stops the monitor, and
+  the breach is still recorded as alerted, so a failed alert is
+  not re-sent. An endpoint with no threshold never alerts, and
+  a threshold with no recorded latencies in the window is not a
+  slowdown either. The p99 is also carried in the digest's
+  latency-p99 section and as a `healthcheck_latency_p99_alert`
+  gauge in `GET /metrics`. Must be a positive number (an
+  integer or a float); a bad value is rejected at config load.
+  The `--latency-p99-threshold NAME=MS` flag (repeatable) sets
+  or replaces it for one endpoint, and the flag wins over the
+  config file; a flag naming an endpoint that is not in the
+  config is rejected. A SIGHUP reload picks up
+  `latency_p99_threshold_ms` changes from the edited file (a bad
+  value keeps the running config), and re-applies the flags.
 - `latency_p95_window_hours` — the lookback window in hours the
   p95 latency alerts are judged over (optional, top level, e.g.
   `1`): the dashboard's Latency p95 alert column, `GET
@@ -2038,8 +2099,56 @@ make test   # python3 -m unittest discover -s tests -v
   wins over an override. A SIGHUP reload picks up a changed
   override from the next round, with no restart — done in
   0.83.0.
+- [x] Per-endpoint p99 alert threshold: `latency_p99_threshold_ms`
+  on an endpoint (or `--latency-p99-threshold NAME=MS`, which
+  wins) sets the tail latency the endpoint's windowed p99 must
+  stay within — the dashboard's new Latency p99 alert column,
+  `GET /api/status` (which gains `latency_p99_threshold_ms`,
+  `latency_p99_alert`, and `latency_p99_alerted_at` per
+  endpoint), the digest's new latency-p99 section, the live
+  p99 breach alerts (one webhook per crossing), the
+  `healthcheck_latency_p99_alert` gauge in `GET /metrics`
+  (whose HELP line names the threshold), and the static status
+  page — all threaded through the one shared
+  `endpoint_latency_p99_alert` helper, so the surfaces can never
+  disagree, and judged over the same window as the p95, so the
+  two alert columns can never disagree about the window either.
+  A bad threshold — zero, negative, a string, or a bool — is
+  rejected at config load and is a usage error from the flag,
+  and a SIGHUP reload picks up a changed threshold from the
+  next round, with no restart — done in 0.84.0.
 
 ## Changelog
+
+- **0.84.0** — Per-endpoint `latency_p99_threshold_ms` alert
+  threshold, alongside the p95 one: an endpoint can set the tail
+  latency its windowed p99 must stay within (or
+  `--latency-p99-threshold NAME=MS`, repeatable, flag wins) —
+  the dashboard gains a Latency p99 alert column next to the
+  p95 one, `GET /api/status` gains `latency_p99_threshold_ms`,
+  `latency_p99_alert`, and `latency_p99_alerted_at` per endpoint,
+  the digest gains a latency-p99 section, the live loop fires
+  one `latency_p99_breach` webhook per crossing (with
+  `--latency-p99-alert` for a one-shot fire from the command
+  line), `GET /metrics` gains a `healthcheck_latency_p99_alert`
+  gauge whose HELP line names the threshold, and the static
+  status page gains the same column — all threaded through the
+  one shared `endpoint_latency_p99_alert` helper, so the
+  surfaces can never disagree, and judged over the same window
+  as the p95, so a tail breach can alert while the p95 stays
+  quiet, or the other way round. A bad threshold — zero,
+  negative, a string, or a bool — is rejected at config load
+  and is a usage error from the flag, and a SIGHUP reload picks
+  up a changed threshold from the next round, with no restart.
+  Honest limits: the p99 only sees what the persisted history
+  kept (`history` checks per endpoint, so a thin history makes
+  the p99 jumpy — with few checks the p99 is just the slowest
+  one); there is no `--latency-p99-report` yet, so the one-shot
+  view of the p99 estate is the digest section and `GET
+  /api/status`, not a text report. Next: a `--latency-p99-report`
+  one-shot report (text / CSV / JSON) mirroring
+  `--latency-p95-report`, so the p99 estate can be printed at a
+  glance without opening the dashboard.
 
 - **0.83.0** — Per-endpoint `latency_p95_window_hours` override:
   an endpoint can set its own lookback window for the p95
@@ -2074,7 +2183,7 @@ make test   # python3 -m unittest discover -s tests -v
   roadmap is exhausted again; the natural next item is a p99
   latency alert threshold (`latency_p99_threshold_ms`) alongside
   the p95 one, for endpoints where the tail matters more than
-  the 95th percentile.
+  the 95th percentile — done in 0.84.0.
 
 - **0.82.0** — Configured default window for the percentiles
   column and metrics too: the same `latency_p95_window_hours`

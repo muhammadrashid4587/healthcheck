@@ -104,6 +104,7 @@ from .server import (endpoint_cert_expiry_text, endpoint_check_interval_text,
                      endpoint_last_error_text,
                      endpoint_latency_budget_text,
                      endpoint_latency_p95_alert_text,
+                     endpoint_latency_p99_alert_text,
                      endpoint_maintenance_text, endpoint_method_text,
                      endpoint_p95_window_hours,
                      endpoint_retries_text, endpoint_sla_breach_text,
@@ -294,6 +295,25 @@ def _render_source(history, endpoints, generated, label=None,
         p95_alert_text = endpoint_latency_p95_alert_text(
             history, ep, now=generated,
             window_hours=p95_window)
+        # Latency p99 alert, right after the p95 alert and before
+        # the sparkline, in the same order as the dashboard — from
+        # the same `endpoint_latency_p99_alert_text` the dashboard
+        # reads, so the two pages can never disagree. "ALERT
+        # 2012.3 > 1500 ms" when the windowed p99 crosses the
+        # endpoint's `latency_p99_threshold_ms`, "p99 210.0 /
+        # 1500 ms" when it is inside it, "1500 ms (no data)" when
+        # it has a threshold but no recorded latencies in the
+        # window, "-" when it has no threshold. The p99 is judged
+        # over the same window as the p95, so the two columns can
+        # never disagree about the window. A static snapshot
+        # carries no alert records, so no "alerted" time is
+        # appended, unlike the live dashboard. An extra source's
+        # endpoints carry no config, so they show "-"; a file
+        # source's recorded latencies still cannot supply a
+        # threshold, so they show "-" too.
+        p99_alert_text = endpoint_latency_p99_alert_text(
+            history, ep, now=generated,
+            window_hours=p95_window)
         # Latency budget / Check every / Retries, right after
         # Latency and before the percentiles, in the same order
         # as the dashboard — from the same helpers the dashboard
@@ -376,6 +396,7 @@ def _render_source(history, endpoints, generated, label=None,
             f"<td>{html.escape(retries_text)}</td>"
             f"<td>{html.escape(pct_text)}</td>"
             f"<td>{html.escape(p95_alert_text)}</td>"
+            f"<td>{html.escape(p99_alert_text)}</td>"
             f"<td>{latency_sparkline(history, name)}</td>"
             f"<td>{html.escape(last_error_text)}</td>"
             f"<td>{html.escape(sla_text)}</td><td>{last}</td></tr>"
@@ -409,7 +430,7 @@ def _render_source(history, endpoints, generated, label=None,
                 f"<h3>{html.escape(name)}</h3><ul>{''.join(items)}</ul>"
                 f"<p>Duration histogram: {buckets}</p>")
     body = "\n".join(rows) or \
-        "<tr><td colspan=\"27\">No endpoints configured.</td></tr>"
+        "<tr><td colspan=\"28\">No endpoints configured.</td></tr>"
     if down_count:
         banner = (f"<p class=\"banner down\">{down_count} endpoint"
                   f"{'s' if down_count != 1 else ''} down</p>")
@@ -428,6 +449,7 @@ def _render_source(history, endpoints, generated, label=None,
         "<th>Latency budget</th><th>Check every</th><th>Retries</th>"
         "<th>Latency p50 / p95 / p99</th>"
         "<th>Latency p95 alert</th>"
+        "<th>Latency p99 alert</th>"
         "<th>Latency history</th><th>Last error</th>"
         "<th>SLA breach</th>"
         "<th>Last check</th></tr>\n"

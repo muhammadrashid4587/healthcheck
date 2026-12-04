@@ -334,8 +334,36 @@ def latency_p95_summary(snapshot):
             "no_data": no_data, "no_threshold": no_threshold}
 
 
+def latency_p99_summary(snapshot):
+    """Counts of alerting / within-threshold / no-data / no-threshold
+    endpoints in a latency-p99 snapshot (see
+    server.latency_p99_snapshot).
+
+    Alerting means the windowed p99 over the snapshot's window
+    exceeds the endpoint's `latency_p99_threshold_ms`; within
+    means it has a threshold and the p99 is inside it; no data
+    means it has a threshold but no recorded latencies in the
+    window; no threshold means it sets none. The same counting
+    the dashboard's Latency p99 alert column shows, so the digest
+    can never disagree with it.
+    """
+    alerting = within = no_data = no_threshold = 0
+    for row in snapshot["endpoints"]:
+        if row["threshold_ms"] is None:
+            no_threshold += 1
+        elif row["p99_ms"] is None:
+            no_data += 1
+        elif row["alert"]:
+            alerting += 1
+        else:
+            within += 1
+    return {"alerting": alerting, "within": within,
+            "no_data": no_data, "no_threshold": no_threshold}
+
+
 def build_digest(changes, currently_down, window_start, window_end,
-                 cert_expiry=None, sla_breach=None, latency_p95=None):
+                 cert_expiry=None, sla_breach=None, latency_p95=None,
+                 latency_p99=None):
     """The digest payload for one window.
 
     `changes` are state-change payloads (see alerts.alert_payload);
@@ -358,8 +386,10 @@ def build_digest(changes, currently_down, window_start, window_end,
     alerting first (worst overage first), with the same text the
     dashboard's Latency p95 alert column shows — plus the summary
     counts, so the digest's latency section can never disagree
-    with it. With no snapshot given the payload has no section of
-    that kind at all.
+    with it. `latency_p99`, when given, is a latency-p99
+    snapshot (see server.latency_p99_snapshot): the same, for
+    the dashboard's Latency p99 alert column. With no snapshot
+    given the payload has no section of that kind at all.
     """
     in_window = [c for c in changes
                  if window_start <= c["checked_at"] < window_end]
@@ -400,6 +430,13 @@ def build_digest(changes, currently_down, window_start, window_end,
             "window_hours": latency_p95.get("window_hours", 24),
             "endpoints": latency_p95["endpoints"],
             "summary": latency_p95_summary(latency_p95),
+        }
+    if latency_p99 is not None:
+        digest["latency_p99"] = {
+            "generated_at": latency_p99["generated_at"],
+            "window_hours": latency_p99.get("window_hours", 24),
+            "endpoints": latency_p99["endpoints"],
+            "summary": latency_p99_summary(latency_p99),
         }
     return digest
 
@@ -542,6 +579,34 @@ def render_digest_body(digest):
                      f"{summary['within']} within threshold, "
                      f"{summary['no_data']} no data, "
                      f"{summary['no_threshold']} no threshold")
+    p99 = digest.get("latency_p99")
+    if p99 is not None:
+        # The same rows the dashboard's Latency p99 alert column
+        # shows, alerting first (worst overage first), with the
+        # same summary counts — so the email can never disagree
+        # with the dashboard.
+        lines.append("")
+        rows = p99["endpoints"]
+        window = p99.get("window_hours", 24)
+        lines.append(f"Latency p99 alerts ({window:g}h window, "
+                     f"{len(rows)} endpoint(s)):")
+        if not rows:
+            lines.append("  (none)")
+        for row in rows:
+            # A row judged over its own window says so — the
+            # header names the default window, so a row over a
+            # different one must not read as if it were the
+            # default.
+            row_window = row.get("window_hours")
+            note = (f" ({row_window:g}h window)"
+                    if row_window is not None
+                    and row_window != window else "")
+            lines.append(f"  - {row['name']}: {row['text']}{note}")
+        summary = p99["summary"]
+        lines.append(f"  Summary: {summary['alerting']} alerting, "
+                     f"{summary['within']} within threshold, "
+                     f"{summary['no_data']} no data, "
+                     f"{summary['no_threshold']} no threshold")
     return "\n".join(lines) + "\n"
 
 
@@ -629,7 +694,7 @@ class DigestAlerter:
         return payload
 
     def maybe_send(self, now=None, current_down=(), cert_expiry=None,
-                   sla_breach=None, latency_p95=None):
+                   sla_breach=None, latency_p95=None, latency_p99=None):
         """Send the digest if the interval has elapsed.
 
         Returns None when not due, or when the window is empty (no
@@ -646,11 +711,13 @@ class DigestAlerter:
         server.latency_p95_snapshot): its section rides along the
         same way — a p95 over its threshold on its own never
         triggers a send, so a quiet window still sends nothing.
-        All three sections are global estate summaries, so every
+        `latency_p99`, when given, is a latency-p99 snapshot (see
+        server.latency_p99_snapshot): the same, for the p99.
+        All four sections are global estate summaries, so every
         digest — the email and each routed webhook POST — carries
         the whole snapshot, with the same summary counts the
         --cert-expiry-report, --sla-report, and the dashboard's
-        Latency p95 alert column show; only the changes,
+        Latency p95 and p99 alert columns show; only the changes,
         currently-down, and flapping lists are split by routing.
         Otherwise returns a dict with the digest payload
         (all endpoints, for the email), whether the webhook
@@ -674,7 +741,8 @@ class DigestAlerter:
                               window_start, window_end,
                               cert_expiry=cert_expiry,
                               sla_breach=sla_breach,
-                              latency_p95=latency_p95)
+                              latency_p95=latency_p95,
+                              latency_p99=latency_p99)
         self._changes = []
         if not digest["changes"] and not digest["currently_down"]:
             return None
@@ -684,10 +752,10 @@ class DigestAlerter:
         # digest block's webhook. A group with no changes and
         # nothing down sends nothing — an ongoing outage is still
         # reported, but only to the channel that owns the endpoint.
-        # The certificate, SLA, and latency-p95 sections are not
-        # split: they are the whole estate, the same snapshots in
-        # every POST, so no digest can disagree with the
-        # --cert-expiry-report's, --sla-report's, or the
+        # The certificate, SLA, and latency-p95 and latency-p99
+        # sections are not split: they are the whole estate, the
+        # same snapshots in every POST, so no digest can disagree
+        # with the --cert-expiry-report's, --sla-report's, or the
         # dashboard's summary counts.
         groups = {}
         for change in digest["changes"]:
@@ -708,7 +776,8 @@ class DigestAlerter:
                                   window_start, window_end,
                                   cert_expiry=cert_expiry,
                                   sla_breach=sla_breach,
-                                  latency_p95=latency_p95)
+                                  latency_p95=latency_p95,
+                                  latency_p99=latency_p99)
             ok = post_alert(url, routed)
             webhook_results[url] = ok
             if ok:

@@ -15,7 +15,9 @@ import urllib.request
 
 from .checker import (DEFAULT_CERT_EXPIRY_WARN_DAYS, cert_expiring_soon,
                       cert_expiry_days)
-from .server import endpoint_latency_p95_alert, endpoint_p95_window_hours
+from .server import (endpoint_latency_p95_alert,
+                     endpoint_latency_p99_alert,
+                     endpoint_p95_window_hours)
 from .sla import breaches, sla_report
 
 log = logging.getLogger("healthcheck.alerts")
@@ -585,6 +587,151 @@ class LatencyP95Alerter:
             self._alerted.add(name)
             self.records[name] = {
                 "p95_ms": state["p95_ms"],
+                "threshold_ms": state["threshold_ms"],
+                "alerted_at": ref,
+            }
+            sent.append(payload)
+        return sent
+
+
+def latency_p99_breach_payload(name, p99_ms, threshold_ms, checked_at,
+                               window_hours=24):
+    """JSON payload for a p99 latency breach: an endpoint whose
+    windowed p99 crossed its `latency_p99_threshold_ms`.
+
+    The payload carries the p99 that crossed, the threshold it
+    crossed, and the window it was measured over — the same
+    window the p95 breach payload names (the endpoint's own
+    `latency_p95_window_hours` when it sets one, else the
+    configured default window), so the two breach payloads can
+    never disagree about the window — plus the time of the most
+    recent check that fed the window, so the receiver can judge
+    the slowdown without fetching the status again.
+    """
+    return {
+        "type": "latency_p99_breach",
+        "endpoint": name,
+        "p99_ms": p99_ms,
+        "threshold_ms": threshold_ms,
+        "window_hours": window_hours,
+        "checked_at": checked_at,
+    }
+
+
+class LatencyP99Alerter:
+    """Fires a webhook alert when an endpoint's p99 latency crosses
+    its threshold.
+
+    The p99 twin of `LatencyP95Alerter`, built on the same
+    `endpoint_latency_p99_alert` the dashboard and GET
+    /api/status read: an endpoint with a
+    `latency_p99_threshold_ms` whose windowed p99 over the
+    configured window (24 hours by default — see
+    `latency_p95_window_hours` in the config, or
+    --latency-p95-default-window-hours; the same window the p95
+    alerts are judged over) exceeds it gets one webhook POST
+    with the breach details (see `latency_p99_breach_payload`).
+    The alert goes to the endpoint's own `webhook` URL when it
+    has one, else the global `webhook_url` — the same routing as
+    state-change, SLA breach, cert-expiry, and p95 alerts — and
+    an endpoint with no URL anywhere sends nothing. The endpoint
+    stays UP: the alert is advisory, it never touches the flap
+    detector or the state-change alerter.
+
+    One alert per crossing: the first round that finds the p99
+    above the threshold fires, and later rounds while the p99
+    stays above it do not re-fire — the dashboard and GET
+    /api/status keep showing the live p99, so a worsening
+    slowdown stays visible there. When the p99 falls back below
+    the threshold the alert re-arms, so the next crossing fires
+    again. A failed delivery is logged by `post_alert` and never
+    stops the monitor, and the breach is still recorded as
+    alerted — like the SLA breach alerter, a failed alert is not
+    re-sent.
+
+    `records`, when given, is a dict the alerter writes into:
+    `records[name] = {"p99_ms", "threshold_ms", "alerted_at"}`
+    for each breach alerted. The dashboard server reads the same
+    dict (passed through `run_forever`) to show when each alert
+    fired; without it the record lives only on the alerter.
+    `window_hours` is the lookback window the p99 is measured
+    over (24 by default — the configured default from
+    `latency_p95_window_hours`, passed in by the caller — an
+    endpoint's own `latency_p95_window_hours` overrides it, so
+    each endpoint is judged over its own window, like the p95).
+    """
+
+    def __init__(self, url, timeout=5.0, routes=None, records=None,
+                 window_hours=24):
+        self.url = url
+        self.timeout = timeout
+        self.routes = dict(routes) if routes else {}
+        self.records = records if records is not None else {}
+        self.window_hours = window_hours
+        # Endpoints already alerted for a breach that has not
+        # re-armed — seeded from the shared records, so a SIGHUP
+        # reload (which recreates this alerter) does not re-fire
+        # an alert sent for an ongoing breach.
+        self._alerted = {
+            name for name, rec in self.records.items()
+            if isinstance(rec, dict) and "alerted_at" in rec
+        }
+
+    def url_for(self, name):
+        """The webhook URL a p99 breach alert for `name` goes to."""
+        return self.routes.get(name) or self.url
+
+    def alerted_for(self, name):
+        """The alert record for `name`, or None when it never fired
+        (or re-armed since)."""
+        return self.records.get(name)
+
+    def maybe_alert(self, history, endpoints, now=None):
+        """Alert on every endpoint whose p99 just crossed its
+        threshold.
+
+        Returns the list of payloads sent (attempted — a failed
+        delivery still counts as sent, see the class docs), in
+        config order. `now` pins the alerted_at timestamp in
+        tests; it defaults to the current time. An endpoint with
+        no threshold, or no recorded latencies in the window,
+        never fires — no data is not a slowdown — and an endpoint
+        whose p99 fell back below its threshold re-arms silently:
+        the record is dropped, so the next crossing fires again.
+        """
+        ref = time.time() if now is None else now
+        sent = []
+        for ep in endpoints:
+            name = ep["name"]
+            window_hours = endpoint_p95_window_hours(
+                ep, self.window_hours)
+            state = endpoint_latency_p99_alert(
+                history, ep, now=ref, window_hours=window_hours)
+            if not state["alert"]:
+                # Below the threshold (or no threshold / no data):
+                # re-arm, so the next crossing fires again.
+                self._alerted.discard(name)
+                self.records.pop(name, None)
+                continue
+            if name in self._alerted:
+                # Already alerted for this crossing: a sustained
+                # breach pages exactly once.
+                continue
+            url = self.url_for(name)
+            if url is None:
+                continue
+            current = history.current(name)
+            payload = latency_p99_breach_payload(
+                name, state["p99_ms"], state["threshold_ms"],
+                current["checked_at"] if current is not None else ref,
+                window_hours=window_hours)
+            if post_alert(url, payload, timeout=self.timeout):
+                log.info("p99 latency alert sent for %s: p99 %.1f ms "
+                         "above threshold %.1f ms",
+                         name, state["p99_ms"], state["threshold_ms"])
+            self._alerted.add(name)
+            self.records[name] = {
+                "p99_ms": state["p99_ms"],
                 "threshold_ms": state["threshold_ms"],
                 "alerted_at": ref,
             }
