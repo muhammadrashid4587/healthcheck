@@ -62,7 +62,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   `json` exports the same rows as CSV or JSON instead (the CSV
   adds the p95, threshold, and overage as numbers; the JSON
   adds the full snapshot rows plus the summary counts), so the
-  report can go into a spreadsheet or a script. Shown as `ALERT 812.3 > 400 ms` in the
+  report can go into a spreadsheet or a script. `GET
+  /api/latency-p95` on the dashboard server serves the same JSON
+  live, so a script can poll the p95 state instead of re-running
+  the export, with `?endpoint=NAME` to filter to one endpoint
+  (an unknown name is a 400 with a JSON error, like
+  `GET /api/incidents`). Shown as `ALERT 812.3 > 400 ms` in the
   dashboard's Latency p95 alert column (with the time the alert
   fired appended) and as `latency_p95_alert: true` in `GET
   /api/status`. Set in the config file or with
@@ -299,7 +304,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   incident's duration running to now), each endpoint's row also
   carrying its per-incident duration histogram over those same
   incidents — `?endpoint=NAME` filters to one endpoint and
-  `?limit=N` caps the incidents per endpoint.
+  `?limit=N` caps the incidents per endpoint. `GET
+  /api/latency-p95` returns the windowed p95 latency report as
+  JSON — the same payload as `--latency-p95-report
+  --latency-p95-format json` — so a script can poll the live
+  p95 state instead of re-running the export, with
+  `?endpoint=NAME` to filter to one endpoint.
 - SLA reporting: an endpoint can declare an `sla_target` (e.g.
   99.9); `python3 -m healthcheck.cli --config config.json
   --sla-report 2026-11` prints that calendar month's uptime per
@@ -1887,8 +1897,36 @@ make test   # python3 -m unittest discover -s tests -v
   snapshot rows plus the summary counts), with
   `--latency-p95-out PATH` to write it to a file — done in
   0.78.0.
+- [x] Latency-p95 report over HTTP (`GET /api/latency-p95` on
+  the dashboard server): the same windowed p95 report as JSON —
+  the generation time, one object per endpoint (p95, threshold,
+  alert, the dashboard's text), and the summary counts —
+  served live from the persisted history, so a script can poll
+  it instead of re-running the export. `?endpoint=NAME`
+  filters to one endpoint, and an unknown name is a 400 with a
+  JSON error, like `GET /api/incidents`. It reuses the export's
+  payload builder, so the endpoint and `--latency-p95-format
+  json` can never disagree — done in 0.79.0.
 
 ## Changelog
+
+- **0.79.0** — Latency-p95 report over HTTP: `GET
+  /api/latency-p95` on the dashboard server serves the same
+  JSON payload as `--latency-p95-report --latency-p95-format
+  json` — the generation time, one object per endpoint (p95,
+  threshold, alert, the dashboard's text), and the summary
+  counts — from the same shared `latency_p95_snapshot` the
+  dashboard and the digest read, so the endpoint can never
+  disagree with them. `?endpoint=NAME` filters to one endpoint
+  (an unknown name is a 400 with a JSON error, like `GET
+  /api/incidents`). Honest limit: the endpoint reads the
+  recorded latencies for the last 24 hours — an endpoint with
+  no checks in the window shows no data; it never probes live.
+  Next: the roadmap is exhausted again; the natural next item
+  is a configurable lookback window for the p95 report
+  (`?window_hours=N` on the endpoint, and a matching flag for
+  the one-shot report), so an operator can ask about the last
+  hour instead of only the last day.
 
 - **0.78.0** — CSV/JSON export for `--latency-p95-report`: the
   flag gains `--latency-p95-format csv` / `json`, exporting the

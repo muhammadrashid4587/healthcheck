@@ -10,6 +10,9 @@ scripts and other tools that want to consume the live status without
 scraping the HTML. GET /api/sla returns the monthly SLA report as
 JSON — the same payload as `--sla-report --sla-format json`, for
 the current month unless `?month=YYYY-MM` names another. GET
+/api/latency-p95 returns the windowed p95 latency report as JSON —
+the same payload as `--latency-p95-report --latency-p95-format json`,
+with `?endpoint=NAME` to filter to one endpoint. GET
 /api/uptime returns the rolling-window uptime summary as JSON:
 per endpoint, uptime % and total downtime over the last 24 hours,
 7 days, and 30 days, with the SLA target compared against the
@@ -1018,8 +1021,8 @@ def latency_p95_report_payload(snapshot):
     """The JSON payload for a latency-p95 report: the generation
     time, one object per endpoint (the full snapshot row), and
     the summary counts. Both the `--latency-p95-format json`
-    export and any future live endpoint build on this, so the
-    two can never disagree."""
+    export and the live `GET /api/latency-p95` endpoint build on
+    this, so the two can never disagree."""
     return {
         "generated_at": snapshot["generated_at"],
         "endpoints": snapshot["endpoints"],
@@ -1597,6 +1600,39 @@ def make_handler(history, endpoints, status_page_sources=None,
                         return
                 payload = json.dumps(
                     sla_snapshot(history, endpoints, year, month)
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            if parsed.path == "/api/latency-p95":
+                # ?endpoint=NAME filters to one endpoint. An unknown
+                # name is a 400, not a 404: the path is right, the
+                # input is not — the same rule as GET /api/incidents.
+                query = parse_qs(parsed.query)
+                name = query.get("endpoint", [None])[0]
+                if name is None:
+                    scoped = endpoints
+                else:
+                    scoped = [ep for ep in endpoints
+                              if ep["name"] == name]
+                    if not scoped:
+                        error = json.dumps(
+                            {"error": f"unknown endpoint {name!r}"}
+                        ).encode("utf-8")
+                        self.send_response(400)
+                        self.send_header("Content-Type",
+                                         "application/json")
+                        self.send_header("Content-Length",
+                                         str(len(error)))
+                        self.end_headers()
+                        self.wfile.write(error)
+                        return
+                payload = json.dumps(
+                    latency_p95_report_payload(
+                        latency_p95_snapshot(history, scoped))
                 ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
