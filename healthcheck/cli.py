@@ -39,7 +39,8 @@ from .maintenance import (active_window, summarize_window,
 from .remote import fetch_remote_status
 from .server import (cert_expiry_snapshot, latency_p95_snapshot,
                      render_cert_expiry_report,
-                     render_downtime_report, render_uptime_report,
+                     render_downtime_report, render_latency_p95_report,
+                     render_uptime_report,
                      serve, sla_snapshot, uptime_snapshot)
 from .sla import (breaches, monthly_detail, monthly_uptime, parse_month,
                   render_sla_report, render_sla_report_csv,
@@ -1980,6 +1981,15 @@ def main(argv=None):
     parser.add_argument("--cert-expiry-out", default=None, metavar="PATH",
                         help="write the --cert-expiry-report output to PATH "
                              "instead of printing it")
+    parser.add_argument("--latency-p95-report", action="store_true",
+                        help="print every endpoint's p95 latency over the "
+                             "last 24 hours against its "
+                             "latency_p95_threshold_ms from the persisted "
+                             "history (alerting first, with a summary "
+                             "line) and exit")
+    parser.add_argument("--latency-p95-out", default=None, metavar="PATH",
+                        help="write the --latency-p95-report output to PATH "
+                             "instead of printing it")
     args = parser.parse_args(argv)
     if args.status_page_source and not args.status_page:
         parser.error("--status-page-source needs --status-page")
@@ -1996,6 +2006,8 @@ def main(argv=None):
         parser.error("--downtime-out needs --downtime-report")
     if args.cert_expiry_out and not args.cert_expiry_report:
         parser.error("--cert-expiry-out needs --cert-expiry-report")
+    if args.latency_p95_out and not args.latency_p95_report:
+        parser.error("--latency-p95-out needs --latency-p95-report")
     cfg = load_config(args.config)
     try:
         apply_expect_status_overrides(cfg, args)
@@ -2089,6 +2101,17 @@ def main(argv=None):
         output = render_cert_expiry_report(snapshot)
         if args.cert_expiry_out:
             with open(args.cert_expiry_out, "w", encoding="utf-8") as fh:
+                fh.write(output)
+        else:
+            print(output, end="")
+        return 0
+    if args.latency_p95_report:
+        path = history_path(cfg, args)
+        history = load_history(path, maxlen=cfg.get("history", 100))
+        snapshot = latency_p95_snapshot(history, cfg.get("endpoints", []))
+        output = render_latency_p95_report(snapshot)
+        if args.latency_p95_out:
+            with open(args.latency_p95_out, "w", encoding="utf-8") as fh:
                 fh.write(output)
         else:
             print(output, end="")

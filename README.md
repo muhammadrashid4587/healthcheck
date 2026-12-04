@@ -53,7 +53,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   alerts once from the command line and exits, for a cron job or
   a manual check — a fresh process carries no record of an
   earlier crossing, so a sustained breach pages again on the
-  next run. Shown as `ALERT 812.3 > 400 ms` in the
+  next run. `--latency-p95-report` prints every endpoint's
+  windowed p95 against its threshold as plain text — alerting
+  first (worst overage first), with a summary line (with
+  `--latency-p95-out PATH` to write it to a file instead) — so
+  an operator can see the whole latency estate at a glance
+  without opening the dashboard. Shown as `ALERT 812.3 > 400 ms` in the
   dashboard's Latency p95 alert column (with the time the alert
   fired appended) and as `latency_p95_alert: true` in `GET
   /api/status`. Set in the config file or with
@@ -1853,8 +1858,44 @@ make test   # python3 -m unittest discover -s tests -v
   section rides along on a digest that goes out for another
   reason, so a quiet window still sends nothing — done in
   0.76.0.
+- [x] `--latency-p95-report` one-shot text report: print every
+  endpoint's windowed p95 latency over the last 24 hours
+  against its `latency_p95_threshold_ms` from the persisted
+  history — the same text the dashboard's Latency p95 alert
+  column shows (`ALERT 812.3 > 400 ms`, `p95 210.0 / 400 ms`,
+  `400 ms (no data)`, `-`), with the endpoint's threshold
+  named — from the same shared `latency_p95_snapshot` the
+  dashboard and the digest read, so the report can never
+  disagree with them. The same shape as `--cert-expiry-report`
+  (with `--latency-p95-out PATH` to write it to a file), so an
+  operator can see the whole latency estate at a glance without
+  opening the dashboard. Alerting first, worst overage first,
+  with a summary line counting alerting, within threshold, no
+  data, and no threshold — done in 0.77.0.
 
 ## Changelog
+
+- **0.77.0** — `--latency-p95-report` one-shot text report: the
+  flag prints every endpoint's windowed p95 over the last 24
+  hours against its `latency_p95_threshold_ms` from the
+  persisted history (needs `history_file` in the config, or
+  `--history-file`) as plain text — one line per endpoint, the
+  same text the dashboard shows (`ALERT 812.3 > 400 ms`,
+  `p95 210.0 / 400 ms`, `400 ms (no data)`, `-`) with the
+  endpoint's threshold named, alerting first (worst overage
+  first), plus a summary line counting alerting, within
+  threshold, no data, and no threshold — with
+  `--latency-p95-out PATH` to write it to a file instead of
+  printing it, the same shape as `--cert-expiry-report`. It
+  reads the same shared `latency_p95_snapshot` the dashboard
+  and the digest read, so the report can never disagree with
+  them. Honest limit: the report reads the recorded latencies
+  for the last 24 hours — an endpoint with no checks in the
+  window shows no data; it never probes live. Next: the roadmap
+  is exhausted again; the natural next item is a CSV/JSON export
+  of the same report in the `--sla-report` shape
+  (`--latency-p95-format csv` / `json`), so the report can go
+  into a spreadsheet or a script.
 
 - **0.76.0** — Latency-p95 alert section in the periodic digest:
   the digest gains a `latency_p95` section — every endpoint's

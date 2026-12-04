@@ -922,6 +922,47 @@ def render_cert_expiry_report(snapshot):
     return "\n".join(lines) + "\n"
 
 
+def render_latency_p95_report(snapshot):
+    """Render a latency-p95 snapshot as plain text.
+
+    One line per endpoint — the same text the dashboard's Latency
+    p95 alert column shows ("ALERT 812.3 > 400 ms",
+    "p95 210.0 / 400 ms", "400 ms (no data)", "-"), with the
+    endpoint's threshold named — alerting first (worst overage
+    first), so the endpoint that needs attention is at the top.
+    The summary line counts alerting, within threshold, no data
+    (a threshold but no recorded latencies in the last 24 hours),
+    and no threshold, so an operator can see the whole latency
+    estate at a glance without opening the dashboard. The report
+    reads the recorded latencies for the last 24 hours: an
+    endpoint with no checks in the window shows no data — it
+    never probes live.
+    """
+    lines = ["Latency p95 report (generated "
+             + time.strftime("%Y-%m-%d %H:%M:%S",
+                             time.localtime(snapshot["generated_at"]))
+             + ")"]
+    alerting = within = no_data = no_threshold = 0
+    for row in snapshot["endpoints"]:
+        threshold = row["threshold_ms"]
+        if threshold is None:
+            no_threshold += 1
+            lines.append(f"  {row['name']}: - (no threshold)")
+        else:
+            if row["alert"]:
+                alerting += 1
+            elif row["p95_ms"] is None:
+                no_data += 1
+            else:
+                within += 1
+            lines.append(f"  {row['name']}: {row['text']} "
+                         f"(threshold {threshold:g} ms)")
+    lines.append(f"  Summary: {alerting} alerting, {within} within "
+                 f"threshold, {no_data} no data, "
+                 f"{no_threshold} no threshold")
+    return "\n".join(lines) + "\n"
+
+
 def incidents_snapshot(history, endpoints, limit=5, name=None, now=None):
     """Recent incidents per endpoint as a JSON-ready dict, built
     from the same `History.recent_incidents()` the dashboard, the
