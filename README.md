@@ -199,7 +199,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   the same downtime figures on their own — per endpoint, plus a
   total across endpoints (with `--downtime-out PATH` to write it
   to a file instead) — so an operator can see the monitor's whole
-  outage load at a glance.
+  outage load at a glance. `GET /api/downtime` on the dashboard
+  server serves the same figures live as JSON — the same payload
+  the report prints, per endpoint plus the total — with
+  `?endpoint=NAME` to filter to one endpoint (an unknown name is
+  a 400 with a JSON error, like `GET /api/incidents`).
 - Down since: when an endpoint is DOWN the dashboard shows how long
   the outage has lasted ("12m 34s"), from the first failed check in
   the current run of failures — unconfirmed failures below the flap
@@ -381,7 +385,14 @@ endpoint, and serves a small status dashboard over `http.server`.
   that endpoint: the same payload as `--latency-p99-report
   --latency-p99-format json`, with the same `?endpoint=NAME` and
   `?window_hours=N` — judged over the same window as the p95, so
-  the two endpoints can never disagree about the window.
+  the two endpoints can never disagree about the window. `GET
+  /api/downtime` returns the rolling-window downtime figures as
+  JSON — the same payload as `--downtime-report`, per endpoint
+  plus a total across endpoints — so a script can poll the
+  outage load instead of re-running the export, with
+  `?endpoint=NAME` to filter to one endpoint (an unknown name is
+  a 400 with a JSON error, like `GET /api/incidents`); the total
+  then sums only the rows served.
 - SLA reporting: an endpoint can declare an `sla_target` (e.g.
   99.9); `python3 -m healthcheck.cli --config config.json
   --sla-report 2026-11` prints that calendar month's uptime per
@@ -2177,8 +2188,38 @@ make test   # python3 -m unittest discover -s tests -v
   export's payload builder, so the endpoint and
   `--latency-p99-format json` can never disagree — done in
   0.86.0.
+- [x] Downtime over HTTP (`GET /api/downtime` on the dashboard
+  server): the same rolling-window downtime figures
+  `--downtime-report` prints as text — per endpoint, plus a
+  total across endpoints — as JSON, served live from the
+  persisted history, so a script can poll the outage load
+  instead of re-running the export. `?endpoint=NAME` filters to
+  one endpoint, and an unknown name is a 400 with a JSON error,
+  like `GET /api/incidents`; the total then sums only the rows
+  served. It reuses the same `downtime_snapshot` the text
+  report builds on, so the endpoint and the report can never
+  disagree — done in 0.87.0.
 
 ## Changelog
+
+- **0.87.0** — `GET /api/downtime` live endpoint mirroring
+  `--downtime-report`: the rolling-window downtime figures as
+  JSON — per endpoint, plus a total across endpoints — served
+  live from the persisted history, so a script can poll the
+  outage load instead of re-running the export.
+  `?endpoint=NAME` filters to one endpoint (an unknown name is
+  a 400 with a JSON error, like `GET /api/incidents`); the
+  total then sums only the rows served. It reuses the same
+  `downtime_snapshot` the text report builds on — which itself
+  reads the same `uptime_snapshot` `GET /api/uptime` serves —
+  so the endpoint, the text report, and the uptime API can
+  never disagree. Honest limits: an ongoing outage accrues
+  downtime to the request time, so its figure moves between
+  polls; two endpoints down at once count once each in the
+  total. Next: a `GET /api/cert-expiry` live endpoint
+  mirroring `--cert-expiry-report`, the last one-shot report
+  with no live twin, so a script can poll the cert estate
+  instead of re-running the export.
 
 - **0.86.0** — `GET /api/latency-p99` live endpoint mirroring
   `GET /api/latency-p95`: the windowed p99 latency report as

@@ -24,7 +24,11 @@ about the window. GET
 /api/uptime returns the rolling-window uptime summary as JSON:
 per endpoint, uptime % and total downtime over the last 24 hours,
 7 days, and 30 days, with the SLA target compared against the
-30-day figure. GET /api/incidents returns the recent incidents
+30-day figure. GET /api/downtime returns the same downtime
+figures on their own as JSON — the same payload
+`--downtime-report` prints as text, per endpoint plus a total
+across endpoints — with `?endpoint=NAME` to filter to one
+endpoint. GET /api/incidents returns the recent incidents
 — the same grouping as the dashboard, `GET /api/status`, and the
 static status page — plus each endpoint's duration histogram over
 those same incidents (the 7 log-spaced buckets from
@@ -971,6 +975,42 @@ def render_downtime_report(snapshot):
         lines.append(f"    {label}: {format_duration(totals[label])} "
                      f"downtime")
     return "\n".join(lines) + "\n"
+
+
+def downtime_snapshot(history, endpoints, now=None):
+    """Total downtime per endpoint over the rolling windows, as a
+    JSON-ready dict: the same figures `render_downtime_report`
+    prints and `GET /api/uptime` serves, gathered in one place.
+
+    Returns {"generated_at": <epoch seconds>, "windows": ["24h",
+    "7d", "30d"], "endpoints": [...], "total": {...}} where each
+    endpoint row has "name" and "windows" — one
+    {"downtime_seconds"} per window from
+    `History.downtime_seconds_window`, via the same
+    `uptime_snapshot` the text report and `GET /api/uptime`
+    build on, so the endpoint and the report can never disagree
+    with each other. The "total" section sums the per-endpoint
+    figures per window (two endpoints down at once count once
+    each), like the text report's `Total:` section — and when
+    the caller scopes the endpoints, the totals sum only the
+    rows actually served. "0.0" when an endpoint recorded no
+    downtime in a window — no downtime is not missing data.
+    `now` pins the windows; it defaults to the current time.
+    """
+    snapshot = uptime_snapshot(history, endpoints, now=now)
+    rows = []
+    totals = {label: 0.0 for label in snapshot["windows"]}
+    for row in snapshot["endpoints"]:
+        windows = {}
+        for label in snapshot["windows"]:
+            seconds = row["windows"][label]["downtime_seconds"]
+            totals[label] += seconds
+            windows[label] = {"downtime_seconds": seconds}
+        rows.append({"name": row["name"], "windows": windows})
+    return {"generated_at": snapshot["generated_at"],
+            "windows": snapshot["windows"],
+            "endpoints": rows,
+            "total": totals}
 
 
 def cert_expiry_snapshot(history, endpoints, now=None):
@@ -2226,6 +2266,44 @@ def make_handler(history, endpoints, status_page_sources=None,
             if parsed.path == "/api/uptime":
                 payload = json.dumps(
                     uptime_snapshot(history, endpoints)
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            if parsed.path == "/api/downtime":
+                # The downtime twin of GET /api/uptime: the same
+                # rolling-window downtime figures as JSON — the
+                # same payload `--downtime-report` prints as text,
+                # from the same shared `downtime_snapshot` the
+                # report builds on, so the endpoint and the report
+                # can never disagree. ?endpoint=NAME filters to
+                # one endpoint (an unknown name is a 400, like
+                # GET /api/incidents); the totals then sum only
+                # the rows actually served.
+                query = parse_qs(parsed.query)
+                name = query.get("endpoint", [None])[0]
+                if name is None:
+                    scoped = endpoints
+                else:
+                    scoped = [ep for ep in endpoints
+                              if ep["name"] == name]
+                    if not scoped:
+                        error = json.dumps(
+                            {"error": f"unknown endpoint {name!r}"}
+                        ).encode("utf-8")
+                        self.send_response(400)
+                        self.send_header("Content-Type",
+                                         "application/json")
+                        self.send_header("Content-Length",
+                                         str(len(error)))
+                        self.end_headers()
+                        self.wfile.write(error)
+                        return
+                payload = json.dumps(
+                    downtime_snapshot(history, scoped)
                 ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")

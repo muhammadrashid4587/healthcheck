@@ -20,7 +20,7 @@ too, and that alert shows on the dashboard and in GET
 /api/status as well.
 """
 
-__version__ = "0.86.0"
+__version__ = "0.87.0"
 
 from .alerts import (CertExpiryAlerter, LatencyP95Alerter,
                      LatencyP99Alerter, SlaBreachAlerter,
@@ -79,7 +79,8 @@ from .incidents import (incidents_report, render_incidents_report,
 from .maintenance import (active_window, in_maintenance, summarize_windows,
                           validate_maintenance_windows)
 from .remote import ApiStatusHistory, fetch_remote_status
-from .server import (cert_expiry_snapshot, endpoint_cert_expiry_text,
+from .server import (cert_expiry_snapshot, downtime_snapshot,
+                     endpoint_cert_expiry_text,
                      endpoint_headers_text,
                      endpoint_http_status_text, endpoint_latency_budget_text,
                      endpoint_latency_p95_alert,
@@ -118,6 +119,7 @@ __all__ = [
     "DEFAULT_CERT_EXPIRY_WARN_DAYS",
     "DEFAULT_DIGEST_INTERVAL_SECONDS",
     "DigestAlerter",
+    "downtime_snapshot",
     "FlapDetector",
     "FlapOutcome",
     "DEFAULT_THRESHOLD",

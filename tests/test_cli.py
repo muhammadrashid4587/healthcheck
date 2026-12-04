@@ -237,8 +237,8 @@ class SlaReportTests(unittest.TestCase):
 
 
 class VersionTests(unittest.TestCase):
-    def test_version_is_0_82_0(self):
-        self.assertEqual(__version__, "0.86.0")
+    def test_version_is_0_87_0(self):
+        self.assertEqual(__version__, "0.87.0")
 
 
 if __name__ == "__main__":
