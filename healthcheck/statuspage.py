@@ -161,7 +161,8 @@ def _fmt_duration(seconds):
     return f"{seconds / 3600:.1f}h"
 
 
-def _render_source(history, endpoints, generated, label=None):
+def _render_source(history, endpoints, generated, label=None,
+                   latency_p95_window_hours=24):
     """Render one source's banner, endpoint table and incidents.
 
     A source is one healthcheck instance's history: the same status,
@@ -170,6 +171,9 @@ def _render_source(history, endpoints, generated, label=None):
     ones. `label` names the source in the page; None means the page
     has a single source, so no heading is added and the output is
     the same as before extra sources existed.
+    `latency_p95_window_hours` is the window the Latency p95 alert
+    column reads (24 by default — the configured default, so the
+    page agrees with the dashboard).
     """
     rows = []
     incident_sections = []
@@ -284,7 +288,8 @@ def _render_source(history, endpoints, generated, label=None):
         # so they show "-"; a file source's recorded latencies
         # still cannot supply a threshold, so they show "-" too.
         p95_alert_text = endpoint_latency_p95_alert_text(
-            history, ep, now=generated)
+            history, ep, now=generated,
+            window_hours=latency_p95_window_hours)
         # Latency budget / Check every / Retries, right after
         # Latency and before the percentiles, in the same order
         # as the dashboard — from the same helpers the dashboard
@@ -430,7 +435,8 @@ def _render_source(history, endpoints, generated, label=None):
             f"<h3>Recent incidents</h3>\n{incidents_html}")
 
 
-def render_status_page(history, endpoints, now=None, extra_sources=None):
+def render_status_page(history, endpoints, now=None, extra_sources=None,
+                       latency_p95_window_hours=24):
     """Render the whole status page as one self-contained HTML string.
 
     `now` is epoch seconds and defaults to the current time; pass it
@@ -440,16 +446,25 @@ def render_status_page(history, endpoints, now=None, extra_sources=None):
     the same page under its own labelled section, with its endpoints
     attributed to that source. With no extra sources the page is
     exactly the single-source page as before.
+    `latency_p95_window_hours` is the window the Latency p95 alert
+    column reads (24 by default — the configured default, so the
+    page agrees with the dashboard).
     """
     generated = time.time() if now is None else now
     if not extra_sources:
-        sections = _render_source(history, endpoints, generated)
+        sections = _render_source(history, endpoints, generated,
+                                  latency_p95_window_hours=
+                                  latency_p95_window_hours)
     else:
         parts = [_render_source(history, endpoints, generated,
-                                label="local")]
+                                label="local",
+                                latency_p95_window_hours=
+                                latency_p95_window_hours)]
         for label, src_history, src_endpoints in extra_sources:
             parts.append(_render_source(src_history, src_endpoints,
-                                        generated, label=label))
+                                        generated, label=label,
+                                        latency_p95_window_hours=
+                                        latency_p95_window_hours))
         sections = "\n".join(parts)
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>healthcheck status</title>
@@ -460,16 +475,20 @@ def render_status_page(history, endpoints, now=None, extra_sources=None):
 
 
 def write_status_page(history, endpoints, path, now=None,
-                      extra_sources=None):
+                      extra_sources=None, latency_p95_window_hours=24):
     """Render the status page and write it atomically to `path`.
 
     Writes to a temp file in the same directory, fsyncs, then
     renames, so a reader never sees a half-written page. Returns
     the path written. `extra_sources` is passed through to
-    `render_status_page` — see there.
+    `render_status_page` — see there. `latency_p95_window_hours`
+    is the window the Latency p95 alert column reads, passed
+    through the same way.
     """
     page = render_status_page(history, endpoints, now=now,
-                              extra_sources=extra_sources)
+                              extra_sources=extra_sources,
+                              latency_p95_window_hours=
+                              latency_p95_window_hours)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         fh.write(page)

@@ -446,23 +446,26 @@ class SlaBreachAlerter:
         return sent
 
 
-def latency_p95_breach_payload(name, p95_ms, threshold_ms, checked_at):
+def latency_p95_breach_payload(name, p95_ms, threshold_ms, checked_at,
+                               window_hours=24):
     """JSON payload for a p95 latency breach: an endpoint whose
     windowed p95 crossed its `latency_p95_threshold_ms`.
 
     The payload carries the p95 that crossed, the threshold it
-    crossed, and the window it was measured over (24 hours — the
-    same window the dashboard's percentiles column reads), plus
-    the time of the most recent check that fed the window, so the
-    receiver can judge the slowdown without fetching the status
-    again.
+    crossed, and the window it was measured over (the configured
+    default window — 24 hours unless `latency_p95_window_hours`
+    or --latency-p95-default-window-hours says otherwise — the
+    same window the dashboard's Latency p95 alert column reads),
+    plus the time of the most recent check that fed the window, so
+    the receiver can judge the slowdown without fetching the
+    status again.
     """
     return {
         "type": "latency_p95_breach",
         "endpoint": name,
         "p95_ms": p95_ms,
         "threshold_ms": threshold_ms,
-        "window_hours": 24,
+        "window_hours": window_hours,
         "checked_at": checked_at,
     }
 
@@ -473,9 +476,12 @@ class LatencyP95Alerter:
 
     Built on the same `endpoint_latency_p95_alert` the dashboard
     and GET /api/status read: an endpoint with a
-    `latency_p95_threshold_ms` whose windowed p95 over the last
-    24 hours exceeds it gets one webhook POST with the breach
-    details (see `latency_p95_breach_payload`). The alert goes to
+    `latency_p95_threshold_ms` whose windowed p95 over the
+    configured window (24 hours by default — see
+    `latency_p95_window_hours` in the config, or
+    --latency-p95-default-window-hours) exceeds it gets one
+    webhook POST with the breach details (see
+    `latency_p95_breach_payload`). The alert goes to
     the endpoint's own `webhook` URL when it has one, else the
     global `webhook_url` — the same routing as state-change, SLA
     breach and cert-expiry alerts — and an endpoint with no URL
@@ -499,13 +505,18 @@ class LatencyP95Alerter:
     for each breach alerted. The dashboard server reads the same
     dict (passed through `run_forever`) to show when each alert
     fired; without it the record lives only on the alerter.
+    `window_hours` is the lookback window the p95 is measured
+    over (24 by default — the configured default from
+    `latency_p95_window_hours`, passed in by the caller).
     """
 
-    def __init__(self, url, timeout=5.0, routes=None, records=None):
+    def __init__(self, url, timeout=5.0, routes=None, records=None,
+                 window_hours=24):
         self.url = url
         self.timeout = timeout
         self.routes = dict(routes) if routes else {}
         self.records = records if records is not None else {}
+        self.window_hours = window_hours
         # Endpoints already alerted for a breach that has not
         # re-armed — seeded from the shared records, so a SIGHUP
         # reload (which recreates this alerter) does not re-fire
@@ -541,7 +552,8 @@ class LatencyP95Alerter:
         sent = []
         for ep in endpoints:
             name = ep["name"]
-            state = endpoint_latency_p95_alert(history, ep, now=ref)
+            state = endpoint_latency_p95_alert(
+                history, ep, now=ref, window_hours=self.window_hours)
             if not state["alert"]:
                 # Below the threshold (or no threshold / no data):
                 # re-arm, so the next crossing fires again.
@@ -558,7 +570,8 @@ class LatencyP95Alerter:
             current = history.current(name)
             payload = latency_p95_breach_payload(
                 name, state["p95_ms"], state["threshold_ms"],
-                current["checked_at"] if current is not None else ref)
+                current["checked_at"] if current is not None else ref,
+                window_hours=self.window_hours)
             if post_alert(url, payload, timeout=self.timeout):
                 log.info("p95 latency alert sent for %s: p95 %.1f ms "
                          "above threshold %.1f ms",

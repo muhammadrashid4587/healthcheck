@@ -13,7 +13,9 @@ the current month unless `?month=YYYY-MM` names another. GET
 /api/latency-p95 returns the windowed p95 latency report as JSON —
 the same payload as `--latency-p95-report --latency-p95-format json`,
 with `?endpoint=NAME` to filter to one endpoint and
-`?window_hours=N` to look back N hours instead of the default 24. GET
+`?window_hours=N` to look back N hours instead of the configured
+default window (24 unless `latency_p95_window_hours` or
+--latency-p95-default-window-hours says otherwise). GET
 /api/uptime returns the rolling-window uptime summary as JSON:
 per endpoint, uptime % and total downtime over the last 24 hours,
 7 days, and 30 days, with the SLA target compared against the
@@ -48,6 +50,22 @@ from .checker import (DEFAULT_CERT_EXPIRY_WARN_DAYS, cert_expiry_days,
 from .flap import DEFAULT_THRESHOLD
 from .maintenance import summarize_windows
 from .sla import parse_month, sla_report, sla_report_payload
+
+
+def _resolve_p95_window(value):
+    """The configured p95 lookback window in hours.
+
+    `value` is a plain number of hours, or the shared
+    {"hours": ...} dict the checker loop keeps in sync across
+    SIGHUP reloads (see cli.run_forever) — the server reads it
+    per request, so a config change applies without a restart.
+    None means no configured window: the 24-hour default.
+    """
+    if isinstance(value, dict):
+        return value.get("hours", 24)
+    if value is None:
+        return 24
+    return value
 
 
 def latency_sparkline(history, name, width=100, height=24):
@@ -394,7 +412,7 @@ def endpoint_maintenance_text(ep):
 def status_snapshot(history, endpoints, now=None,
                     status_page_sources=None, sla_alerts=None,
                     cert_alerts=None, alert_records=None,
-                    latency_p95_alerts=None):
+                    latency_p95_alerts=None, latency_p95_window_hours=24):
     """Machine-readable status for every endpoint: the same data the
     dashboard renders, as plain JSON-friendly values.
 
@@ -424,7 +442,9 @@ def status_snapshot(history, endpoints, now=None,
     check), "latency_percentiles" ({"p50", "p95", "p99"} in ms over
     the last 24 hours, or None when there are no recorded latencies
     in that window), "latency_p95_threshold_ms" (the p95 threshold
-    in ms the endpoint's windowed p95 must stay within, or None
+    in ms the endpoint's windowed p95 must stay within — measured
+    over `latency_p95_window_hours` (24 by default), the configured
+    default window — or None
     when it has none) and "latency_p95_alert" (True when that p95
     exceeds the threshold — advisory only, the endpoint stays UP;
     False when it has no threshold, no recorded latencies, or the
@@ -586,7 +606,8 @@ def status_snapshot(history, endpoints, now=None,
         # that fell back below its threshold re-arms, so a stale
         # record (the alerter is gone, or the breach healed
         # between rounds) shows no alert time.
-        p95_state = endpoint_latency_p95_alert(history, ep, now=now)
+        p95_state = endpoint_latency_p95_alert(
+            history, ep, now=now, window_hours=latency_p95_window_hours)
         p95_alert = (latency_p95_alerts or {}).get(name) or {}
         p95_alerted_at = (p95_alert.get("alerted_at")
                           if p95_state["alert"] else None)
@@ -942,8 +963,9 @@ def render_cert_expiry_report(snapshot):
 def latency_p95_summary(snapshot):
     """Summary counts for a latency-p95 snapshot: alerting, within
     threshold, no data (a threshold but no recorded latencies in
-    the last 24 hours), and no threshold. The text, CSV, and JSON
-    renderers all read this, so the counts can never disagree."""
+    the snapshot's window), and no threshold. The text, CSV, and
+    JSON renderers all read this, so the counts can never
+    disagree."""
     alerting = within = no_data = no_threshold = 0
     for row in snapshot["endpoints"]:
         if row["threshold_ms"] is None:
@@ -999,21 +1021,24 @@ def render_latency_p95_report(snapshot):
 def render_latency_p95_report_csv(snapshot):
     """Render a latency-p95 snapshot as CSV, one row per endpoint.
 
-    Columns: generated_at, endpoint, p95_ms, threshold_ms,
-    overage_ms, alert, text. `p95_ms` is the windowed p95 over
-    the last 24 hours; `overage_ms` is how far the p95 sits above
-    its threshold, rounded to one decimal like the dashboard's
-    display, present only while the endpoint is alerting
-    (like the SLA export's shortfall, which only exists for a
-    breach); missing values (no data, no threshold) are empty
-    fields. Rows are in the same alerting-first order as the
+    Columns: generated_at, endpoint, window_hours, p95_ms,
+    threshold_ms, overage_ms, alert, text. `window_hours` is the
+    window the snapshot covers (the configured default, or the
+    window the report was asked for); `p95_ms` is the windowed
+    p95 over that window; `overage_ms` is how far the p95 sits
+    above its threshold, rounded to one decimal like the
+    dashboard's display, present only while the endpoint is
+    alerting (like the SLA export's shortfall, which only exists
+    for a breach); missing values (no data, no threshold) are
+    empty fields. Rows are in the same alerting-first order as the
     text report, from the same shared snapshot, so the export
     can never disagree with it.
     """
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(["generated_at", "endpoint", "p95_ms",
-                     "threshold_ms", "overage_ms", "alert", "text"])
+    writer.writerow(["generated_at", "endpoint", "window_hours",
+                     "p95_ms", "threshold_ms", "overage_ms", "alert",
+                     "text"])
     generated = time.strftime(
         "%Y-%m-%d %H:%M:%S",
         time.localtime(snapshot["generated_at"]))
@@ -1022,6 +1047,7 @@ def render_latency_p95_report_csv(snapshot):
         threshold = row["threshold_ms"]
         writer.writerow([
             generated, row["name"],
+            snapshot.get("window_hours", 24),
             "" if p95 is None else p95,
             "" if threshold is None else threshold,
             ("" if not row["alert"]
@@ -1341,7 +1367,8 @@ def render_recent_incidents(history, endpoints, now=None):
 def render_dashboard(history, endpoints, now=None,
                      status_page_sources=None, sla_alerts=None,
                      cert_alerts=None, alert_records=None,
-                     latency_p95_alerts=None):
+                     latency_p95_alerts=None,
+                     latency_p95_window_hours=24):
     """Render the dashboard HTML.
 
     When `status_page_sources` is given and non-empty, a "Status
@@ -1375,7 +1402,9 @@ def render_dashboard(history, endpoints, now=None,
     alert column shows the alert state ("ALERT 812.3 > 500 ms",
     with the time its breach alert fired appended when
     `latency_p95_alerts` carries a record for the current
-    crossing), and "p95 210.0 / 500 ms" or "-" otherwise. The SLA breach column
+    crossing), and "p95 210.0 / 500 ms" or "-" otherwise — the
+    p95 is measured over `latency_p95_window_hours` (24 by
+    default), the configured default window. The SLA breach column
     shows "BREACH -X.Xpp" for an endpoint below its `sla_target`
     in the current calendar month (with the time its breach alert
     fired, when `sla_alerts` carries a record for it), and "-"
@@ -1446,7 +1475,8 @@ def render_dashboard(history, endpoints, now=None,
         month = f"{up_30d:.1f}%" if up_30d is not None else "-"
         pct_text = latency_percentiles_text(history, name, now=now)
         p95_alert_text = endpoint_latency_p95_alert_text(
-            history, ep, now=now, latency_p95_alerts=latency_p95_alerts)
+            history, ep, now=now, latency_p95_alerts=latency_p95_alerts,
+            window_hours=latency_p95_window_hours)
         budget_text = endpoint_latency_budget_text(ep)
         interval_text = endpoint_check_interval_text(ep)
         retries_text = endpoint_retries_text(cur)
@@ -1573,7 +1603,7 @@ def render_dashboard(history, endpoints, now=None,
 
 def make_handler(history, endpoints, status_page_sources=None,
                  sla_alerts=None, cert_alerts=None, alert_records=None,
-                 latency_p95_alerts=None):
+                 latency_p95_alerts=None, latency_p95_window=None):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path == "/api/status":
@@ -1583,7 +1613,10 @@ def make_handler(history, endpoints, status_page_sources=None,
                                     sla_alerts=sla_alerts,
                                     cert_alerts=cert_alerts,
                                     alert_records=alert_records,
-                                    latency_p95_alerts=latency_p95_alerts)
+                                    latency_p95_alerts=latency_p95_alerts,
+                                    latency_p95_window_hours=
+                                    _resolve_p95_window(
+                                        latency_p95_window))
                 ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -1629,7 +1662,10 @@ def make_handler(history, endpoints, status_page_sources=None,
                 # name is a 400, not a 404: the path is right, the
                 # input is not — the same rule as GET /api/incidents.
                 # ?window_hours=N looks back N hours instead of the
-                # default 24; a bad window is a 400 the same way,
+                # configured default window (24 unless
+                # `latency_p95_window_hours` or
+                # --latency-p95-default-window-hours says
+                # otherwise); a bad window is a 400 the same way,
                 # like ?limit=N on GET /api/incidents.
                 query = parse_qs(parsed.query)
                 name = query.get("endpoint", [None])[0]
@@ -1652,7 +1688,8 @@ def make_handler(history, endpoints, status_page_sources=None,
                         return
                 window_param = query.get("window_hours", [None])[0]
                 if window_param is None:
-                    window_hours = 24
+                    window_hours = _resolve_p95_window(
+                        latency_p95_window)
                 else:
                     try:
                         window_hours = float(window_param)
@@ -1763,7 +1800,9 @@ def make_handler(history, endpoints, status_page_sources=None,
                 sla_alerts=sla_alerts,
                 cert_alerts=cert_alerts,
                 alert_records=alert_records,
-                latency_p95_alerts=latency_p95_alerts).encode("utf-8")
+                latency_p95_alerts=latency_p95_alerts,
+                latency_p95_window_hours=_resolve_p95_window(
+                    latency_p95_window)).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(page)))
@@ -1778,7 +1817,8 @@ def make_handler(history, endpoints, status_page_sources=None,
 
 def serve(history, endpoints, host="127.0.0.1", port=8080,
           status_page_sources=None, sla_alerts=None, cert_alerts=None,
-          alert_records=None, latency_p95_alerts=None):
+          alert_records=None, latency_p95_alerts=None,
+          latency_p95_window=None):
     """Serve the dashboard forever (Ctrl-C to stop).
 
     `status_page_sources` is the merged list of status page sources
@@ -1796,6 +1836,12 @@ def serve(history, endpoints, host="127.0.0.1", port=8080,
     `latency_p95_alerts` is the shared dict of p95-breach-alert
     records from the checker loop, so the dashboard and GET
     /api/status show when each p95 alert fired.
+    `latency_p95_window` is the shared {"hours": ...} dict the
+    checker loop keeps in sync with the configured default p95
+    window (see cli.run_forever), so the dashboard, GET
+    /api/status, and GET /api/latency-p95 (its default) follow a
+    SIGHUP reload without a restart; a plain number works too,
+    and None means the 24-hour default.
     """
     server = ThreadingHTTPServer(
         (host, port),
@@ -1804,5 +1850,6 @@ def serve(history, endpoints, host="127.0.0.1", port=8080,
                      sla_alerts=sla_alerts,
                      cert_alerts=cert_alerts,
                      alert_records=alert_records,
-                     latency_p95_alerts=latency_p95_alerts))
+                     latency_p95_alerts=latency_p95_alerts,
+                     latency_p95_window=latency_p95_window))
     server.serve_forever()

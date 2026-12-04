@@ -4,7 +4,9 @@
 on the same shared `latency_p95_snapshot`, so the endpoint, the
 one-shot report, and the JSON export can never disagree about
 which window the p95 covers; the dashboard, the digest, and the
-live p95 alerts keep the default 24 hours."""
+live p95 alerts read the configured default window instead
+(`latency_p95_window_hours`, 24 unless configured — see
+test_latency_p95_default_window.py)."""
 
 import io
 import json

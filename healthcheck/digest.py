@@ -312,13 +312,13 @@ def latency_p95_summary(snapshot):
     endpoints in a latency-p95 snapshot (see
     server.latency_p95_snapshot).
 
-    Alerting means the windowed p95 over the last 24 hours exceeds
-    the endpoint's `latency_p95_threshold_ms`; within means it has
-    a threshold and the p95 is inside it; no data means it has a
-    threshold but no recorded latencies in the window; no threshold
-    means it sets none. The same counting the dashboard's Latency
-    p95 alert column shows, so the digest can never disagree with
-    it.
+    Alerting means the windowed p95 over the snapshot's window
+    exceeds the endpoint's `latency_p95_threshold_ms`; within
+    means it has a threshold and the p95 is inside it; no data
+    means it has a threshold but no recorded latencies in the
+    window; no threshold means it sets none. The same counting
+    the dashboard's Latency p95 alert column shows, so the digest
+    can never disagree with it.
     """
     alerting = within = no_data = no_threshold = 0
     for row in snapshot["endpoints"]:
@@ -397,6 +397,7 @@ def build_digest(changes, currently_down, window_start, window_end,
     if latency_p95 is not None:
         digest["latency_p95"] = {
             "generated_at": latency_p95["generated_at"],
+            "window_hours": latency_p95.get("window_hours", 24),
             "endpoints": latency_p95["endpoints"],
             "summary": latency_p95_summary(latency_p95),
         }
@@ -521,7 +522,8 @@ def render_digest_body(digest):
         # with the dashboard.
         lines.append("")
         rows = p95["endpoints"]
-        lines.append(f"Latency p95 alerts (24h window, "
+        window = p95.get("window_hours", 24)
+        lines.append(f"Latency p95 alerts ({window:g}h window, "
                      f"{len(rows)} endpoint(s)):")
         if not rows:
             lines.append("  (none)")

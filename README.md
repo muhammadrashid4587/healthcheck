@@ -43,13 +43,14 @@ endpoint, and serves a small status dashboard over `http.server`.
   changes.
 - Per-endpoint p95 latency alerts (`latency_p95_threshold_ms`):
   an endpoint can declare the p95 latency it must stay within
-  (e.g. 400 ms); when the p95 over the last 24 hours crosses it,
-  the endpoint is in a latency-alert state — advisory only, it
-  stays UP — and one webhook alert fires per crossing, to the
-  endpoint's own `webhook` URL when it has one, else the global
-  `webhook_url`; a sustained breach pages exactly once, and a
-  p95 that falls back below the threshold re-arms, so the next
-  crossing pages again. `--latency-p95-alert` fires the same
+  (e.g. 400 ms); when the p95 over the configured window (24
+  hours by default — see `latency_p95_window_hours` below)
+  crosses it, the endpoint is in a latency-alert state — advisory
+  only, it stays UP — and one webhook alert fires per crossing,
+  to the endpoint's own `webhook` URL when it has one, else the
+  global `webhook_url`; a sustained breach pages exactly once,
+  and a p95 that falls back below the threshold re-arms, so the
+  next crossing pages again. `--latency-p95-alert` fires the same
   alerts once from the command line and exits, for a cron job or
   a manual check — a fresh process carries no record of an
   earlier crossing, so a sustained breach pages again on the
@@ -58,22 +59,22 @@ endpoint, and serves a small status dashboard over `http.server`.
   first (worst overage first), with a summary line (with
   `--latency-p95-out PATH` to write it to a file instead, and
   `--latency-p95-window-hours N` to look back N hours instead
-  of the default 24 — a positive number, fractions allowed,
-  e.g. 0.5 for the last half hour) — so
+  of the configured default window — a positive number,
+  fractions allowed, e.g. 0.5 for the last half hour) — so
   an operator can see the whole latency estate at a glance
   without opening the dashboard. `--latency-p95-format csv` /
   `json` exports the same rows as CSV or JSON instead (the CSV
-  adds the p95, threshold, and overage as numbers; the JSON
-  adds the full snapshot rows plus the summary counts), so the
-  report can go into a spreadsheet or a script. `GET
+  adds the window, the p95, threshold, and overage as numbers;
+  the JSON adds the full snapshot rows plus the summary counts),
+  so the report can go into a spreadsheet or a script. `GET
   /api/latency-p95` on the dashboard server serves the same JSON
   live, so a script can poll the p95 state instead of re-running
   the export, with `?endpoint=NAME` to filter to one endpoint
   (an unknown name is a 400 with a JSON error, like
   `GET /api/incidents`) and `?window_hours=N` to look back N
-  hours instead of the default 24 (a bad window is a 400 with a
-  JSON error the same way, like `?limit=N` on `GET
-  /api/incidents`). The payload names the window it covers
+  hours instead of the configured default window (a bad window
+  is a 400 with a JSON error the same way, like `?limit=N` on
+  `GET /api/incidents`). The payload names the window it covers
   (`window_hours`), so a script can tell a 1-hour p95 from a
   24-hour one. Shown as `ALERT 812.3 > 400 ms` in the
   dashboard's Latency p95 alert column (with the time the alert
@@ -318,11 +319,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   --latency-p95-format json` — so a script can poll the live
   p95 state instead of re-running the export, with
   `?endpoint=NAME` to filter to one endpoint and
-  `?window_hours=N` to look back N hours instead of the default
-  24 (a bad window is a 400 with a JSON error, like an unknown
-  endpoint). The payload names the window it covers
-  (`window_hours`), so a script can tell a 1-hour p95 from a
-  24-hour one.
+  `?window_hours=N` to look back N hours instead of the
+  configured default window (a bad window is a 400 with a JSON
+  error, like an unknown endpoint). The payload names the window
+  it covers (`window_hours`), so a script can tell a 1-hour p95
+  from a 24-hour one.
 - SLA reporting: an endpoint can declare an `sla_target` (e.g.
   99.9); `python3 -m healthcheck.cli --config config.json
   --sla-report 2026-11` prints that calendar month's uptime per
@@ -367,8 +368,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   the summary counts (breached, met, no target, no data), from the
   same shared `sla_snapshot` the `--sla-report` prints, so the
   digest can never disagree with it either — plus a latency-p95
-  alert section: every endpoint's windowed p95 over the last 24
-  hours against its `latency_p95_threshold_ms`, alerting first
+  alert section: every endpoint's windowed p95 over the
+  configured window (24 hours by default — see
+  `latency_p95_window_hours` below) against its
+  `latency_p95_threshold_ms`, alerting first
   (worst overage first), with the summary counts (alerting,
   within threshold, no data, no threshold), from the same shared
   `latency_p95_snapshot` the dashboard's Latency p95 alert column
@@ -634,11 +637,12 @@ normally without it.
   exits, for a cron job or a manual check (with no webhook
   configured anywhere, it prints a note and sends nothing).
   The same URL also receives p95 latency breach alerts: when an
-  endpoint's windowed p95 over the last 24 hours crosses its
-  `latency_p95_threshold_ms`, one POST goes out with
+  endpoint's windowed p95 over the configured window (24 hours
+  by default — see `latency_p95_window_hours` below) crosses
+  its `latency_p95_threshold_ms`, one POST goes out with
   `{"type": "latency_p95_breach", "endpoint", "p95_ms",
   "threshold_ms", "window_hours", "checked_at"}` — the p95 that
-  crossed, the threshold it crossed, the 24-hour window, and the
+  crossed, the threshold it crossed, the window, and the
   most recent check time — to the endpoint's own `webhook` when
   it has one, else the global `webhook_url`. One alert per
   crossing: later rounds while the p95 stays above the threshold
@@ -783,8 +787,9 @@ normally without it.
   TLS options are ignored for plain `http://` URLs.
 - `latency_p95_threshold_ms` — the p95 latency in milliseconds
   (optional, either type, e.g. `400`) above which the endpoint is
-  in a latency-alert state: the windowed p95 over the last 24
-  hours (the same nearest-rank p95 the dashboard's latency
+  in a latency-alert state: the windowed p95 over the configured
+  window (24 hours by default — see `latency_p95_window_hours`
+  below; the same nearest-rank p95 the dashboard's latency
   percentiles column and `GET /api/status` report) is compared
   against the threshold after every check round, and while it
   sits above it the dashboard's Latency p95 alert column shows
@@ -795,7 +800,7 @@ normally without it.
   fires per crossing when a webhook is configured: the first
   round that finds the p95 above the threshold POSTs a
   `latency_p95_breach` payload (endpoint, p95, threshold, the
-  24-hour window, the most recent check time) to the endpoint's
+  window, the most recent check time) to the endpoint's
   own `webhook` URL when it has one, else the global
   `webhook_url`; later rounds while the p95 stays above it do
   not re-fire, and the alert re-arms — and the dashboard and
@@ -813,6 +818,26 @@ normally without it.
   that is not in the config is rejected. A SIGHUP reload picks
   up `latency_p95_threshold_ms` changes from the edited file (a
   bad value keeps the running config), and re-applies the flags.
+- `latency_p95_window_hours` — the lookback window in hours the
+  p95 latency alerts are judged over (optional, top level, e.g.
+  `1`): the dashboard's Latency p95 alert column, `GET
+  /api/status`, the digest's latency-p95 section, the live p95
+  breach alerts, and the static status page all read the
+  windowed p95 over this many hours instead of the last 24, so a
+  short-window view is consistent everywhere, not just in the
+  report and the endpoint. It is also the fallback window for
+  `--latency-p95-report` (when `--latency-p95-window-hours` is
+  not given) and for `GET /api/latency-p95` (when `?window_hours`
+  is not given); an explicit per-call window still wins. Must be
+  a positive number (an integer or a float, not a bool, not a
+  string); fractions are allowed, e.g. `0.5` for the last half
+  hour. A bad value is rejected at config load, and a SIGHUP
+  reload picks up changes — the dashboard, `GET /api/status`,
+  and `GET /api/latency-p95` (its default) follow the new window
+  from the next check round, with no restart. The
+  `--latency-p95-default-window-hours HOURS` flag sets or
+  replaces it for the run, and the flag wins over the config
+  file.
 - `cert_expiry_warn_days` — how many days before an `https://`
   endpoint's TLS certificate expires the monitor starts warning
   about it (optional, either type, e.g. `14`): the dashboard's
@@ -1931,8 +1956,57 @@ make test   # python3 -m unittest discover -s tests -v
   line. A bad window is a 400 with a JSON error on the
   endpoint (like `?limit=N` on `GET /api/incidents`) and a
   usage error from the flag — done in 0.80.0.
+- [x] Configured default p95 window: `latency_p95_window_hours`
+  in the config (or `--latency-p95-default-window-hours HOURS`,
+  which wins) sets the lookback window the dashboard's Latency
+  p95 alert column, `GET /api/status`, the digest's latency-p95
+  section, the live p95 breach alerts, and the static status
+  page all read — 24 hours by default — so a short-window view
+  is consistent everywhere, not just in the report and the
+  endpoint. It is also the fallback window for
+  `--latency-p95-report` and for `GET /api/latency-p95` when no
+  per-call window is given, and the CSV export carries a
+  `window_hours` column. A SIGHUP reload picks up a changed
+  window from the next round, with no restart — done in 0.81.0.
 
 ## Changelog
+
+- **0.81.0** — Configured default window for the p95 dashboard
+  and digest: a top-level `latency_p95_window_hours` in the
+  config (or `--latency-p95-default-window-hours HOURS`, which
+  wins over the config) sets the lookback window — 24 hours by
+  default, fractions allowed — that the dashboard's Latency p95
+  alert column, `GET /api/status`, the digest's latency-p95
+  section (whose email now prints the window, e.g. "1h window",
+  from the snapshot instead of a hardcoded "24h window"), the
+  live p95 breach alerts (whose `latency_p95_breach` payload
+  names the window it was measured over), and the static status
+  page all read, so a 1-hour p95 that is inside its threshold
+  reads as within everywhere instead of alerting on the
+  dashboard while the report says it is fine. The same window
+  is the fallback for `--latency-p95-report` and for `GET
+  /api/latency-p95` when no per-call window is given, and the
+  CSV export gains a `window_hours` column (retiring the 0.80.0
+  limitation that it had none). The window rides on the same
+  shared `latency_p95_snapshot` / `endpoint_latency_p95_alert`
+  helpers, so the surfaces can never disagree; the checker loop
+  keeps a shared `{"hours": ...}` dict in sync across SIGHUP
+  reloads, so a changed window applies from the next round with
+  no restart. A bad window — zero, negative, `nan`, infinite, a
+  string, or a bool — is rejected at config load and is a usage
+  error from the flag. Also fixed in passing: `__version__`
+  was still "0.79.0" after the 0.80.0 release (the version test
+  pinned the stale value too); both now read 0.81.0. Honest
+  limits: the window only sees what the persisted history kept
+  (`history` checks per endpoint, so a window wider than the
+  retained history still only sees retained checks); the
+  dashboard's latency percentiles column (p50 / p95 / p99) and
+  `GET /metrics` still read the last 24 hours — only the
+  p95-alert surfaces take the configured window. Next: the
+  roadmap is exhausted again; the natural next item is a
+  configured default window for the percentiles column and
+  metrics too, or a per-endpoint `latency_p95_window_hours`
+  override.
 
 - **0.80.0** — Configurable lookback window for the p95 report:
   `?window_hours=N` on `GET /api/latency-p95` and a matching

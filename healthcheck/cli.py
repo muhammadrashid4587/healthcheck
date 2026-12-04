@@ -85,6 +85,8 @@ def load_config(path):
     validate_status_page_sources(cfg)
     if "flap_threshold" in cfg:
         validate_threshold(cfg["flap_threshold"])
+    if "latency_p95_window_hours" in cfg:
+        validate_latency_p95_window_hours(cfg["latency_p95_window_hours"])
     if "alert_digest" in cfg:
         validate_digest_config(cfg["alert_digest"])
     return cfg
@@ -764,6 +766,24 @@ def validate_latency_p95_thresholds(endpoints):
                 f"not {value!r}")
 
 
+def validate_latency_p95_window_hours(value):
+    """Validate a `latency_p95_window_hours` value: a positive
+    number of hours (an integer or a float, not a bool, not a
+    string, finite). Fractions are allowed — 0.5 is the last half
+    hour. Returns the value; raises ValueError with a clear
+    message otherwise, so the monitor refuses to start rather
+    than judge p95 alerts over a window it cannot measure.
+    """
+    if (isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0):
+        raise ValueError(
+            "latency_p95_window_hours must be a positive number "
+            f"of hours, not {value!r}")
+    return value
+
+
 def validate_cert_expiry_warnings(endpoints):
     """Reject bad `cert_expiry_warn_days` entries at config load.
 
@@ -1206,7 +1226,9 @@ def make_latency_p95_alerter(cfg, args, records=None):
     routes = endpoint_webhooks(cfg)
     if not url and not routes:
         return None
-    return LatencyP95Alerter(url, routes=routes, records=records)
+    return LatencyP95Alerter(
+        url, routes=routes, records=records,
+        window_hours=latency_p95_window_hours(cfg, args))
 
 
 def flap_threshold(cfg, args):
@@ -1222,6 +1244,33 @@ def flap_threshold(cfg, args):
     if "flap_threshold" in cfg:
         return validate_threshold(cfg["flap_threshold"])
     return DEFAULT_THRESHOLD
+
+
+DEFAULT_LATENCY_P95_WINDOW_HOURS = 24
+
+
+def latency_p95_window_hours(cfg, args):
+    """Hours the windowed p95 looks back over, or the default.
+
+    The --latency-p95-default-window-hours flag wins over the
+    config file's "latency_p95_window_hours" key; either may be
+    absent, in which case the default (24) applies. This is the
+    window the dashboard's Latency p95 alert column, GET
+    /api/status, the digest's latency-p95 section, and the live
+    p95 breach alerts all read — the one-shot report and GET
+    /api/latency-p95 take their own window per call and fall back
+    to this one. A bad value raises ValueError — the monitor
+    refuses to start rather than judge p95 alerts over the wrong
+    window.
+    """
+    if getattr(args, "latency_p95_default_window_hours", None) \
+            is not None:
+        return validate_latency_p95_window_hours(
+            args.latency_p95_default_window_hours)
+    if "latency_p95_window_hours" in cfg:
+        return validate_latency_p95_window_hours(
+            cfg["latency_p95_window_hours"])
+    return DEFAULT_LATENCY_P95_WINDOW_HOURS
 
 
 def _dependency_state(name, results, history):
@@ -1537,7 +1586,7 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
                  reload_requested=None, max_rounds=None,
                  live_endpoints=None, live_sources=None, sla_alerts=None,
                  cert_alerts=None, alert_records=None,
-                 latency_p95_alerts=None):
+                 latency_p95_alerts=None, latency_p95_window=None):
     """Check rounds until `stop` is set; returns the config in effect
     when the loop ends.
 
@@ -1666,6 +1715,15 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
                         sorted(new_names - old_names) or "none",
                         sorted(old_names - new_names) or "none",
                         interval)
+        # Keep the dashboard's p95 window in sync with the config
+        # in effect: a SIGHUP reload that changes the window
+        # applies to the dashboard, GET /api/status, and GET
+        # /api/latency-p95 (its default) from the next round, like
+        # the endpoint list — the server reads this shared dict
+        # per request, so no restart is needed.
+        if latency_p95_window is not None:
+            latency_p95_window["hours"] = latency_p95_window_hours(
+                state_cfg, args)
         now = time.time()
         due = {ep["name"] for ep in endpoints
                if next_due.get(ep["name"], 0.0) <= now}
@@ -1701,7 +1759,10 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
                     current_down=current_down,
                     cert_expiry=cert_expiry_snapshot(history, endpoints),
                     sla_breach=sla_snapshot(history, endpoints),
-                    latency_p95=latency_p95_snapshot(history, endpoints))
+                    latency_p95=latency_p95_snapshot(
+                        history, endpoints,
+                        window_hours=latency_p95_window_hours(
+                            state_cfg, args)))
                 if (sent is not None and sent["email"]
                         and sent["email_ok"] is None):
                     log.info("alert digest email:\n%s", sent["email"])
@@ -1768,6 +1829,12 @@ def run_forever(cfg, host, port, args=None, config_path=None):
     # shared with the dashboard server so it can show when each
     # alert fired.
     latency_p95_alerts = {}
+    # The configured p95 lookback window, shared with the
+    # dashboard server: the checker loop keeps it in sync across
+    # SIGHUP reloads, so the dashboard, GET /api/status, and GET
+    # /api/latency-p95 (its default) follow a config change
+    # without a restart.
+    latency_p95_window = {"hours": latency_p95_window_hours(cfg, args)}
     thread = threading.Thread(
         target=monitor_loop,
         args=(cfg, history, path, args, stop),
@@ -1778,7 +1845,8 @@ def run_forever(cfg, host, port, args=None, config_path=None):
                 "sla_alerts": sla_alerts,
                 "cert_alerts": cert_alerts,
                 "alert_records": alert_records,
-                "latency_p95_alerts": latency_p95_alerts},
+                "latency_p95_alerts": latency_p95_alerts,
+                "latency_p95_window": latency_p95_window},
         name="checker", daemon=True)
     thread.start()
     log.info("dashboard at http://%s:%d/ — checking %d endpoint(s) every %ds "
@@ -1789,7 +1857,8 @@ def run_forever(cfg, host, port, args=None, config_path=None):
         serve(history, live_endpoints, host=host, port=port,
               status_page_sources=live_sources, sla_alerts=sla_alerts,
               cert_alerts=cert_alerts, alert_records=alert_records,
-              latency_p95_alerts=latency_p95_alerts)
+              latency_p95_alerts=latency_p95_alerts,
+              latency_p95_window=latency_p95_window)
     except KeyboardInterrupt:
         stop.set()
     finally:
@@ -2007,6 +2076,14 @@ def main(argv=None):
                              "instead of the default 24; a positive number, "
                              "fractions allowed (e.g. 0.5 for the last "
                              "half hour)")
+    parser.add_argument("--latency-p95-default-window-hours", default=None,
+                        type=float, metavar="HOURS",
+                        help="default lookback window in hours for the "
+                             "dashboard, the digest, and the live p95 "
+                             "alerts (overrides the config file's "
+                             "latency_p95_window_hours, 24 by default) — "
+                             "also the fallback when --latency-p95-report "
+                             "or GET /api/latency-p95 is given no window")
     args = parser.parse_args(argv)
     if args.status_page_source and not args.status_page:
         parser.error("--status-page-source needs --status-page")
@@ -2036,6 +2113,11 @@ def main(argv=None):
             or args.latency_p95_window_hours <= 0):
         parser.error("--latency-p95-window-hours must be a positive "
                      "number of hours")
+    if args.latency_p95_default_window_hours is not None and (
+            not math.isfinite(args.latency_p95_default_window_hours)
+            or args.latency_p95_default_window_hours <= 0):
+        parser.error("--latency-p95-default-window-hours must be a "
+                     "positive number of hours")
     cfg = load_config(args.config)
     try:
         apply_expect_status_overrides(cfg, args)
@@ -2136,9 +2218,13 @@ def main(argv=None):
     if args.latency_p95_report:
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
+        # A window on the flag wins; otherwise the report reads
+        # the configured default (24 unless the config or the
+        # --latency-p95-default-window-hours flag says otherwise),
+        # so the one-shot report agrees with the dashboard.
         window_hours = (args.latency_p95_window_hours
                         if args.latency_p95_window_hours is not None
-                        else 24)
+                        else latency_p95_window_hours(cfg, args))
         snapshot = latency_p95_snapshot(
             history, cfg.get("endpoints", []),
             window_hours=window_hours)
@@ -2246,7 +2332,9 @@ def main(argv=None):
             for src in sources]
         write_status_page(history, cfg.get("endpoints", []),
                           args.status_page,
-                          extra_sources=extra_sources or None)
+                          extra_sources=extra_sources or None,
+                          latency_p95_window_hours=latency_p95_window_hours(
+                              cfg, args))
         log.info("status page written to %s", args.status_page)
         return 0
     if args.once:

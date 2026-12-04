@@ -16,7 +16,7 @@ alert per crossing, and the alert shows on the dashboard and in
 GET /api/status — advisory only, it stays UP.
 """
 
-__version__ = "0.79.0"
+__version__ = "0.81.0"
 
 from .alerts import (CertExpiryAlerter, LatencyP95Alerter, SlaBreachAlerter,
                      WebhookAlerter, alert_payload,
@@ -37,7 +37,8 @@ from .cli import (apply_alert_cooldown_overrides,
                   dry_run_check, endpoint_alert_cooldown,
                   endpoint_alert_threshold, endpoint_interval,
                   format_check_line, install_reload_handler,
-                  load_status_page_source, make_cert_alerter,
+                  latency_p95_window_hours, load_status_page_source,
+                  make_cert_alerter,
                   make_latency_p95_alerter, make_sla_alerter,
                   merged_status_page_sources, monitor_loop,
                   parse_alert_cooldown, parse_alert_threshold,
@@ -50,6 +51,7 @@ from .cli import (apply_alert_cooldown_overrides,
                   validate_cert_expiry_warnings,
                   validate_check_intervals, validate_http_methods,
                   validate_latency_budgets, validate_latency_p95_thresholds,
+                  validate_latency_p95_window_hours,
                   validate_request_headers,
                   validate_retry_settings, validate_status_page_sources)
 from .digest import (DEFAULT_DIGEST_INTERVAL_SECONDS, DigestAlerter,
@@ -141,6 +143,7 @@ __all__ = [
     "latency_p95_report_payload",
     "latency_p95_snapshot",
     "latency_p95_summary",
+    "latency_p95_window_hours",
     "maintenance_result",
     "make_cert_alerter",
     "make_latency_p95_alerter",
