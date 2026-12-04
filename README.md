@@ -2265,8 +2265,30 @@ make test   # python3 -m unittest discover -s tests -v
   rows, the same payload `GET /api/uptime` serves), so the
   uptime summary can go into a spreadsheet or a script — done in
   0.91.0.
+- [x] `?endpoint=NAME` filter for `GET /api/uptime`: the same
+  rolling-window uptime summary as JSON, filtered to one
+  endpoint, so a script can poll one endpoint's uptime instead
+  of the whole estate. An unknown name is a 400 with a JSON
+  error, like `GET /api/downtime` and `GET /api/cert-expiry`.
+  It reuses the shared `uptime_report_payload` the JSON export
+  reads, so the endpoint, the CLI export, the text report, and
+  the dashboard can never disagree — done in 0.92.0.
 
 ## Changelog
+
+- **0.92.0** — `?endpoint=NAME` filter for `GET /api/uptime`:
+  the rolling-window uptime summary as JSON, filtered to one
+  endpoint — an unknown name is a 400 with a JSON error, like
+  `GET /api/downtime` and `GET /api/cert-expiry` — so a script
+  can poll one endpoint's uptime instead of the whole estate.
+  It reuses the shared `uptime_report_payload` the JSON export
+  reads, so the endpoint, the CLI export, the text report, and
+  the dashboard can never disagree. Honest limits: the endpoint
+  reads the recorded history — an outage still open at the last
+  recorded check accrues downtime to the request time; it never
+  probes live. Next: an `--endpoint NAME` filter for the
+  one-shot `--uptime-report`, so the CLI report can be scoped
+  to one endpoint the same way the live endpoint now can.
 
 - **0.91.0** — `--uptime-format csv` / `json` export for
   the one-shot `--uptime-report`: the same rows as the text

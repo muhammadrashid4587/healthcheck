@@ -6,6 +6,7 @@ import json
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
@@ -228,9 +229,15 @@ class UptimeApiTests(unittest.TestCase):
             self.history.record(_result("api", True, now - 60 * minute))
         self.history.record(_result("api", False, now - 30))
         self.history.record(_result("api", True, now - 10))
+        # web: all up, so a filter to one endpoint is
+        # distinguishable from the whole estate.
+        for minute in range(4):
+            self.history.record(_result("web", True, now - 60 * minute))
         self.endpoints = [
             {"name": "api", "type": "http", "url": "http://example.com",
              "sla_target": 99.9},
+            {"name": "web", "type": "http",
+             "url": "http://example.com/web"},
         ]
         self.server = ThreadingHTTPServer(
             ("127.0.0.1", 0), make_handler(self.history, self.endpoints))
@@ -266,6 +273,36 @@ class UptimeApiTests(unittest.TestCase):
         # 90.0% over 30 days against 99.9: breach by 9.9.
         self.assertIs(api["sla_met_30d"], False)
         self.assertEqual(api["sla_shortfall_30d_pct"], 9.9)
+
+    def test_endpoint_filter_serves_one_row(self):
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{self.port}/api/uptime"
+                "?endpoint=web") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("application/json",
+                          resp.headers.get("Content-Type"))
+            payload = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual([row["name"]
+                          for row in payload["endpoints"]], ["web"])
+        web = payload["endpoints"][0]
+        self.assertIsNone(web["sla_target"])
+        # 4 up, 0 down: 100.0% in every window, no downtime.
+        for window in web["windows"].values():
+            self.assertEqual(window["uptime_pct"], 100.0)
+            self.assertEqual(window["downtime_seconds"], 0.0)
+            self.assertEqual(window["checks"], 4)
+
+    def test_unknown_endpoint_is_a_400_with_a_json_error(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(
+                f"http://127.0.0.1:{self.port}/api/uptime"
+                "?endpoint=nope")
+        self.assertEqual(ctx.exception.code, 400)
+        self.assertIn("application/json",
+                      ctx.exception.headers.get("Content-Type"))
+        error = json.loads(ctx.exception.read().decode("utf-8"))
+        self.assertIn("error", error)
+        self.assertIn("nope", error["error"])
 
 
 if __name__ == "__main__":

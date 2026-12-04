@@ -2472,9 +2472,32 @@ def make_handler(history, endpoints, status_page_sources=None,
                 # the shared `uptime_report_payload` the JSON
                 # export reads too, so the endpoint, the report,
                 # and the export can never disagree.
+                # ?endpoint=NAME filters to one endpoint (an
+                # unknown name is a 400, like GET /api/downtime
+                # and GET /api/cert-expiry); the snapshot then
+                # covers only the row served.
+                query = parse_qs(parsed.query)
+                name = query.get("endpoint", [None])[0]
+                if name is None:
+                    scoped = endpoints
+                else:
+                    scoped = [ep for ep in endpoints
+                              if ep["name"] == name]
+                    if not scoped:
+                        error = json.dumps(
+                            {"error": f"unknown endpoint {name!r}"}
+                        ).encode("utf-8")
+                        self.send_response(400)
+                        self.send_header("Content-Type",
+                                         "application/json")
+                        self.send_header("Content-Length",
+                                         str(len(error)))
+                        self.end_headers()
+                        self.wfile.write(error)
+                        return
                 payload = json.dumps(
                     uptime_report_payload(
-                        uptime_snapshot(history, endpoints))
+                        uptime_snapshot(history, scoped))
                 ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
