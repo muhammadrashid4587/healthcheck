@@ -379,7 +379,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   per endpoint plus the summary counts — with `?endpoint=NAME`
   to filter to one endpoint (an unknown name is a 400 with a
   JSON error, like `GET /api/incidents`); the summary then
-  counts only the rows served.
+  counts only the rows served. `--endpoint NAME` scopes the
+  one-shot report the same way — the text, CSV, and JSON all
+  show only that endpoint, and the summary counts only the
+  rows served (an unknown name is a usage error, exit 2).
 - A JSON API: `GET /api/status` on the dashboard server returns the
   same data as JSON (status, uptime all-time / 24h / 7d, latency,
   last check, recent incidents and their duration histogram,
@@ -2295,8 +2298,41 @@ make test   # python3 -m unittest discover -s tests -v
   agree with each other and with the filtered live endpoint,
   and the Total row sums only the rows actually served —
   done in 0.94.0.
+- [x] `--endpoint NAME` filter for the one-shot
+  `--cert-expiry-report`: the same certificate-expiry
+  figures as text, CSV, or JSON, filtered to one endpoint,
+  so a script or an operator can scope the report to one
+  endpoint the same way the live endpoint now can. An unknown
+  name is a usage error (exit 2) naming the name, like
+  `--incidents`. It scopes the shared `cert_expiry_snapshot`
+  the report builds on, so the text report, the CSV, and the
+  JSON — built on the shared `cert_expiry_report_payload` — all
+  agree with each other and with the filtered live endpoint,
+  and the summary counts only the rows actually served —
+  done in 0.95.0.
 
 ## Changelog
+
+- **0.95.0** — `--endpoint NAME` filter for the one-shot
+  `--cert-expiry-report`: the text, CSV, and JSON reports scoped
+  to one endpoint — an unknown name is a usage error (exit
+  2) naming the name, like `--incidents` — reusing the
+  existing `--endpoint` flag, so `--endpoint` without
+  `--incidents`, `--uptime-report`, `--downtime-report`, or
+  `--cert-expiry-report` is still a usage error. It scopes
+  the shared `cert_expiry_snapshot` the report builds on, so
+  the text report, the CSV, and the JSON — built on the
+  shared `cert_expiry_report_payload` — all agree with each
+  other and with the filtered live endpoint, and the summary
+  counts only the rows actually served, verified by a
+  live-server smoke test that compares the filtered CLI JSON
+  against `GET /api/cert-expiry?endpoint=NAME`. Honest
+  limits: the report reads the recorded history — a
+  certificate renewed since the last check still shows the
+  old expiry until the next check runs; it never probes
+  live. Next: an `--endpoint NAME` filter for the one-shot
+  `--latency-p95-report`, so the p95 export can be scoped
+  the same way.
 
 - **0.94.0** — `--endpoint NAME` filter for the one-shot
   `--downtime-report`: the text, CSV, and JSON reports scoped

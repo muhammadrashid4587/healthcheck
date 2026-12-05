@@ -2248,11 +2248,11 @@ def main(argv=None):
                         help="write the --incidents output to PATH "
                              "instead of printing it")
     parser.add_argument("--endpoint", default=None, metavar="NAME",
-                        help="with --incidents, --uptime-report, or "
-                             "--downtime-report: export only this "
-                             "endpoint (an unknown name is an error, "
-                             "like GET /api/incidents answers a bad "
-                             "?endpoint= with a 400)")
+                        help="with --incidents, --uptime-report, "
+                             "--downtime-report, or --cert-expiry-report: "
+                             "export only this endpoint (an unknown "
+                             "name is an error, like GET /api/incidents "
+                             "answers a bad ?endpoint= with a 400)")
     parser.add_argument("--limit", type=int, default=None, metavar="N",
                         help="with --incidents: export at most N "
                              "incidents per endpoint, newest first "
@@ -2412,9 +2412,10 @@ def main(argv=None):
                      "and --limit need --incidents")
     if args.endpoint is not None and not (args.incidents
                                           or args.uptime_report
-                                          or args.downtime_report):
+                                          or args.downtime_report
+                                          or args.cert_expiry_report):
         parser.error("--endpoint needs --incidents, --uptime-report, "
-                     "or --downtime-report")
+                     "--downtime-report, or --cert-expiry-report")
     if args.uptime_out and not args.uptime_report:
         parser.error("--uptime-out needs --uptime-report")
     if args.uptime_format != "text" and not args.uptime_report:
@@ -2592,7 +2593,24 @@ def main(argv=None):
     if args.cert_expiry_report:
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
-        snapshot = cert_expiry_snapshot(history, cfg.get("endpoints", []))
+        endpoints = cfg.get("endpoints", [])
+        if args.endpoint is not None:
+            scoped = [ep for ep in endpoints
+                      if ep["name"] == args.endpoint]
+            if not scoped:
+                # An unknown --endpoint: an error, not an empty
+                # report — same rule as --incidents, and as GET
+                # /api/cert-expiry, which answers a bad ?endpoint=
+                # with a 400, so a typo does not silently
+                # report on nothing.
+                parser.error(f"unknown endpoint: {args.endpoint}")
+            endpoints = scoped
+        # The snapshot covers only the scoped endpoints, so the
+        # text report, the CSV, and the JSON — built on the
+        # shared `cert_expiry_report_payload` — all agree with
+        # each other and with the filtered live endpoint; the
+        # summary then counts only the rows actually served.
+        snapshot = cert_expiry_snapshot(history, endpoints)
         if args.cert_expiry_format == "csv":
             output = render_cert_expiry_report_csv(snapshot)
         elif args.cert_expiry_format == "json":
