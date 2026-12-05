@@ -2283,8 +2283,40 @@ make test   # python3 -m unittest discover -s tests -v
   on, so the text report, the CSV, and the JSON — built on
   the shared `uptime_report_payload` — all agree with each
   other and with the filtered live endpoint — done in 0.93.0.
+- [x] `--endpoint NAME` filter for the one-shot
+  `--downtime-report`: the same rolling-window downtime
+  figures as text, CSV, or JSON, filtered to one endpoint,
+  so a script or an operator can scope the report to one
+  endpoint the same way the live endpoint now can. An unknown
+  name is a usage error (exit 2) naming the name, like
+  `--incidents`. It scopes the shared `downtime_snapshot`
+  the report builds on, so the text report, the CSV, and the
+  JSON — built on the shared `downtime_report_payload` — all
+  agree with each other and with the filtered live endpoint,
+  and the Total row sums only the rows actually served —
+  done in 0.94.0.
 
 ## Changelog
+
+- **0.94.0** — `--endpoint NAME` filter for the one-shot
+  `--downtime-report`: the text, CSV, and JSON reports scoped
+  to one endpoint — an unknown name is a usage error (exit
+  2) naming the name, like `--incidents` — reusing the
+  existing `--endpoint` flag, so `--endpoint` without
+  `--incidents`, `--uptime-report`, or `--downtime-report`
+  is still a usage error. It scopes the shared
+  `downtime_snapshot` the report builds on, so the text
+  report, the CSV, and the JSON — built on the shared
+  `downtime_report_payload` — all agree with each other and
+  with the filtered live endpoint, and the Total row sums
+  only the rows actually served, verified by a live-server
+  smoke test that compares the filtered CLI JSON against
+  `GET /api/downtime?endpoint=NAME`. Honest limits: the
+  report reads the recorded history — an outage still open
+  at the last recorded check accrues downtime to the report
+  time; it never probes live. Next: an `--endpoint NAME`
+  filter for the one-shot `--cert-expiry-report`, so the
+  cert-expiry export can be scoped the same way.
 
 - **0.93.0** — `--endpoint NAME` filter for the one-shot
   `--uptime-report`: the text, CSV, and JSON reports scoped

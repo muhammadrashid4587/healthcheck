@@ -2248,10 +2248,11 @@ def main(argv=None):
                         help="write the --incidents output to PATH "
                              "instead of printing it")
     parser.add_argument("--endpoint", default=None, metavar="NAME",
-                        help="with --incidents or --uptime-report: "
-                             "export only this endpoint (an unknown "
-                             "name is an error, like GET /api/incidents "
-                             "answers a bad ?endpoint= with a 400)")
+                        help="with --incidents, --uptime-report, or "
+                             "--downtime-report: export only this "
+                             "endpoint (an unknown name is an error, "
+                             "like GET /api/incidents answers a bad "
+                             "?endpoint= with a 400)")
     parser.add_argument("--limit", type=int, default=None, metavar="N",
                         help="with --incidents: export at most N "
                              "incidents per endpoint, newest first "
@@ -2410,8 +2411,10 @@ def main(argv=None):
         parser.error("--incidents-format, --incidents-out "
                      "and --limit need --incidents")
     if args.endpoint is not None and not (args.incidents
-                                          or args.uptime_report):
-        parser.error("--endpoint needs --incidents or --uptime-report")
+                                          or args.uptime_report
+                                          or args.downtime_report):
+        parser.error("--endpoint needs --incidents, --uptime-report, "
+                     "or --downtime-report")
     if args.uptime_out and not args.uptime_report:
         parser.error("--uptime-out needs --uptime-report")
     if args.uptime_format != "text" and not args.uptime_report:
@@ -2556,7 +2559,24 @@ def main(argv=None):
     if args.downtime_report:
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
-        snapshot = downtime_snapshot(history, cfg.get("endpoints", []))
+        endpoints = cfg.get("endpoints", [])
+        if args.endpoint is not None:
+            scoped = [ep for ep in endpoints
+                      if ep["name"] == args.endpoint]
+            if not scoped:
+                # An unknown --endpoint: an error, not an empty
+                # report — same rule as --incidents, and as GET
+                # /api/downtime, which answers a bad ?endpoint=
+                # with a 400, so a typo does not silently
+                # report on nothing.
+                parser.error(f"unknown endpoint: {args.endpoint}")
+            endpoints = scoped
+        # The snapshot covers only the scoped endpoints, so the
+        # text report, the CSV, and the JSON — built on the
+        # shared `downtime_report_payload` — all agree with each
+        # other and with the filtered live endpoint; the Total
+        # row sums only the rows actually served.
+        snapshot = downtime_snapshot(history, endpoints)
         if args.downtime_format == "csv":
             output = render_downtime_report_csv(snapshot)
         elif args.downtime_format == "json":
