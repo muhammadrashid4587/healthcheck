@@ -41,7 +41,12 @@ those same incidents (the 7 log-spaced buckets from
 the histogram can never disagree with the incidents listed) — with
 `?endpoint=NAME` to filter to one endpoint and `?limit=N` to cap
 the incidents per endpoint (5 by default). GET /metrics returns the same data in Prometheus
-text format, so a Prometheus server can scrape it. A check skipped
+text format, so a Prometheus server can scrape it. GET /healthz
+answers 200 with a small JSON liveness payload — status, version,
+when the monitor started, how long it has been up, and how many
+endpoints it watches — while the monitor process is alive, whatever
+the monitored endpoints' state, so a supervisor, a load balancer,
+or a second monitor can probe the monitor itself. A check skipped
 because its dependency is not UP renders as SKIPPED, with the
 dependency named in the Depends on column; an endpoint inside a
 maintenance window renders as MAINTENANCE, with its windows listed
@@ -58,6 +63,8 @@ import math
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
+
+from . import __version__
 
 from .checker import (DEFAULT_CERT_EXPIRY_WARN_DAYS, cert_expiry_days,
                       cert_expiring_soon)
@@ -2252,12 +2259,50 @@ def render_dashboard(history, endpoints, now=None,
 {incidents_html}{sources_html}<p>Rendered {time.strftime('%Y-%m-%d %H:%M:%S')} — reload to update.</p></body></html>"""
 
 
+def healthz_payload(started_at, endpoints, now=None):
+    """Liveness payload for GET /healthz.
+
+    `started_at` is the epoch second the dashboard server started;
+    `endpoints` is the live endpoint list. The payload says the
+    monitor process itself is alive and serving HTTP — it is
+    answered whatever the monitored endpoints' state, even while
+    every one of them is DOWN, so a supervisor, a load balancer,
+    or a second monitor can probe the monitor itself. `uptime_seconds`
+    is the time from `started_at` to `now` (the request time when
+    omitted), never negative — a clock that steps backwards still
+    reports 0, not a negative uptime.
+    """
+    ref = now if now is not None else time.time()
+    return {
+        "status": "ok",
+        "version": __version__,
+        "started_at": started_at,
+        "uptime_seconds": max(0.0, ref - started_at),
+        "endpoints": len(endpoints),
+    }
+
+
 def make_handler(history, endpoints, status_page_sources=None,
                  sla_alerts=None, cert_alerts=None, alert_records=None,
                  latency_p95_alerts=None, latency_p99_alerts=None,
-                 latency_p95_window=None):
+                 latency_p95_window=None, started_at=None):
+    if started_at is None:
+        # The handler class is built when the server starts (see
+        # serve), so this is the server's start time unless the
+        # caller passes one explicitly — a test, for example.
+        started_at = time.time()
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path == "/healthz":
+                payload = json.dumps(
+                    healthz_payload(started_at, endpoints)
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
             if self.path == "/api/status":
                 payload = json.dumps(
                     status_snapshot(history, endpoints,
@@ -2677,7 +2722,7 @@ def serve(history, endpoints, host="127.0.0.1", port=8080,
           status_page_sources=None, sla_alerts=None, cert_alerts=None,
           alert_records=None, latency_p95_alerts=None,
           latency_p99_alerts=None,
-          latency_p95_window=None):
+          latency_p95_window=None, started_at=None):
     """Serve the dashboard forever (Ctrl-C to stop).
 
     `status_page_sources` is the merged list of status page sources
@@ -2703,8 +2748,12 @@ def serve(history, endpoints, host="127.0.0.1", port=8080,
     window (see cli.run_forever), so the dashboard, GET
     /api/status, and GET /api/latency-p95 (its default) follow a
     SIGHUP reload without a restart; a plain number works too,
-    and None means the 24-hour default.
+    and None means the 24-hour default. `started_at` is the epoch
+    second the monitor started, reported by GET /healthz as the
+    server's start time; None means now, when the server starts.
     """
+    if started_at is None:
+        started_at = time.time()
     server = ThreadingHTTPServer(
         (host, port),
         make_handler(history, endpoints,
@@ -2714,5 +2763,6 @@ def serve(history, endpoints, host="127.0.0.1", port=8080,
                      alert_records=alert_records,
                      latency_p95_alerts=latency_p95_alerts,
                      latency_p99_alerts=latency_p99_alerts,
-                     latency_p95_window=latency_p95_window))
+                     latency_p95_window=latency_p95_window,
+                     started_at=started_at))
     server.serve_forever()

@@ -353,6 +353,15 @@ endpoint, and serves a small status dashboard over `http.server`.
   with p50/p95/p99 plus sum and count over the configured window
   (24 hours by default — see `latency_p95_window_hours` below), and
   check totals by result — so a Prometheus server can scrape it.
+- A liveness endpoint: `GET /healthz` on the dashboard server
+  answers 200 with a small JSON payload — `status`, the running
+  `version`, `started_at` (epoch seconds, when the monitor
+  started), `uptime_seconds`, and the number of `endpoints` it
+  watches — while the monitor process is alive, whatever the
+  monitored endpoints' state, so a supervisor, a load balancer,
+  or a second healthcheck instance can probe the monitor itself
+  (who watches the watchman) without parsing the dashboard or
+  tripping over an endpoint that happens to be DOWN.
 - TLS certificate expiry: every HTTPS check reads the peer
   certificate's expiry (one extra short TLS handshake — urllib
   does not expose the socket it used) and records it with the
@@ -2341,8 +2350,34 @@ make test   # python3 -m unittest discover -s tests -v
   agree with each other and with the filtered live endpoint,
   and the summary counts only the rows actually served —
   done in 0.97.0.
+- [x] `GET /healthz` liveness endpoint: the dashboard server
+  answers 200 with a small JSON payload — `status`, the running
+  `version`, `started_at`, `uptime_seconds`, and the number of
+  `endpoints` watched — while the monitor process is alive,
+  whatever the monitored endpoints' state, so a supervisor, a
+  load balancer, or a second monitor can probe the monitor
+  itself — done in 0.98.0.
 
 ## Changelog
+
+- **0.98.0** — `GET /healthz` liveness endpoint on the dashboard
+  server: it answers 200 with a small JSON payload — `status`,
+  the running `version`, `started_at` (epoch seconds, when the
+  monitor started), `uptime_seconds`, and the number of
+  `endpoints` watched — while the monitor process is alive,
+  whatever the monitored endpoints' state, so a supervisor, a
+  load balancer, or a second healthcheck instance can probe the
+  monitor itself without parsing the dashboard or tripping over
+  an endpoint that happens to be DOWN. The payload comes from
+  the shared `healthz_payload` the route serves, and the start
+  time is captured when the server starts. Honest limits: it
+  proves the process is alive and serving HTTP — a wedged
+  checker loop still serves 200, so it says nothing about
+  whether checks are actually running; and `uptime_seconds`
+  never goes negative if the clock steps backwards. The
+  roadmap is exhausted again; the natural next item is a
+  `--version` flag, so a deploy script can ask the installed
+  healthcheck what version it is. Next: a `--version` flag.
 
 - **0.97.0** — `--endpoint NAME` filter for the one-shot
   `--latency-p99-report`: the text, CSV, and JSON reports scoped
