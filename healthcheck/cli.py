@@ -2249,10 +2249,11 @@ def main(argv=None):
                              "instead of printing it")
     parser.add_argument("--endpoint", default=None, metavar="NAME",
                         help="with --incidents, --uptime-report, "
-                             "--downtime-report, or --cert-expiry-report: "
-                             "export only this endpoint (an unknown "
-                             "name is an error, like GET /api/incidents "
-                             "answers a bad ?endpoint= with a 400)")
+                             "--downtime-report, --cert-expiry-report, "
+                             "or --latency-p95-report: export only "
+                             "this endpoint (an unknown name is an "
+                             "error, like GET /api/incidents answers "
+                             "a bad ?endpoint= with a 400)")
     parser.add_argument("--limit", type=int, default=None, metavar="N",
                         help="with --incidents: export at most N "
                              "incidents per endpoint, newest first "
@@ -2413,9 +2414,11 @@ def main(argv=None):
     if args.endpoint is not None and not (args.incidents
                                           or args.uptime_report
                                           or args.downtime_report
-                                          or args.cert_expiry_report):
+                                          or args.cert_expiry_report
+                                          or args.latency_p95_report):
         parser.error("--endpoint needs --incidents, --uptime-report, "
-                     "--downtime-report, or --cert-expiry-report")
+                     "--downtime-report, --cert-expiry-report, or "
+                     "--latency-p95-report")
     if args.uptime_out and not args.uptime_report:
         parser.error("--uptime-out needs --uptime-report")
     if args.uptime_format != "text" and not args.uptime_report:
@@ -2635,8 +2638,25 @@ def main(argv=None):
         window_hours = (args.latency_p95_window_hours
                         if args.latency_p95_window_hours is not None
                         else latency_p95_window_hours(cfg, args))
+        endpoints = cfg.get("endpoints", [])
+        if args.endpoint is not None:
+            scoped = [ep for ep in endpoints
+                      if ep["name"] == args.endpoint]
+            if not scoped:
+                # An unknown --endpoint: an error, not an empty
+                # report — same rule as --incidents, and as GET
+                # /api/latency-p95, which answers a bad ?endpoint=
+                # with a 400, so a typo does not silently
+                # report on nothing.
+                parser.error(f"unknown endpoint: {args.endpoint}")
+            endpoints = scoped
+        # The snapshot covers only the scoped endpoints, so the
+        # text report, the CSV, and the JSON — built on the
+        # shared `latency_p95_report_payload` — all agree with
+        # each other and with the filtered live endpoint; the
+        # summary then counts only the rows actually served.
         snapshot = latency_p95_snapshot(
-            history, cfg.get("endpoints", []),
+            history, endpoints,
             window_hours=window_hours,
             uniform_window_hours=args.latency_p95_window_hours)
         if args.latency_p95_format == "csv":

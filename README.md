@@ -81,7 +81,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   per-call window wins over a per-endpoint override too; a bad
   window
   is a 400 with a JSON error the same way, like `?limit=N` on
-  `GET /api/incidents`). The payload names the window it covers
+  `GET /api/incidents`). `--endpoint NAME` scopes the
+  one-shot report the same way — the text, CSV, and JSON all
+  show only that endpoint, and the summary counts only the
+  rows served (an unknown name is a usage error, exit 2).
+  The payload names the window it covers
   (`window_hours`) — each row names its own window too — so a
   script can tell a 1-hour p95 from a 24-hour one. Shown as
   `ALERT 812.3 > 400 ms` in the
@@ -2310,8 +2314,41 @@ make test   # python3 -m unittest discover -s tests -v
   agree with each other and with the filtered live endpoint,
   and the summary counts only the rows actually served —
   done in 0.95.0.
+- [x] `--endpoint NAME` filter for the one-shot
+  `--latency-p95-report`: the same windowed p95 figures as
+  text, CSV, or JSON, filtered to one endpoint, so a script
+  or an operator can scope the report to one endpoint the
+  same way the live endpoint now can. An unknown name is a
+  usage error (exit 2) naming the name, like `--incidents`.
+  It scopes the shared `latency_p95_snapshot` the report
+  builds on, so the text report, the CSV, and the JSON —
+  built on the shared `latency_p95_report_payload` — all
+  agree with each other and with the filtered live endpoint,
+  and the summary counts only the rows actually served —
+  done in 0.96.0.
 
 ## Changelog
+
+- **0.96.0** — `--endpoint NAME` filter for the one-shot
+  `--latency-p95-report`: the text, CSV, and JSON reports scoped
+  to one endpoint — an unknown name is a usage error (exit
+  2) naming the name, like `--incidents` — reusing the
+  existing `--endpoint` flag, so `--endpoint` without
+  `--incidents`, `--uptime-report`, `--downtime-report`,
+  `--cert-expiry-report`, or `--latency-p95-report` is still
+  a usage error. It scopes the shared `latency_p95_snapshot`
+  the report builds on, so the text report, the CSV, and the
+  JSON — built on the shared `latency_p95_report_payload` —
+  all agree with each other and with the filtered live
+  endpoint, and the summary counts only the rows actually
+  served, verified by a live-server smoke test that compares
+  the filtered CLI JSON against
+  `GET /api/latency-p95?endpoint=NAME`. Honest limits: the
+  report reads the recorded history — an endpoint with no
+  checks in the window shows no data; it never probes live.
+  Next: an `--endpoint NAME` filter for the one-shot
+  `--latency-p99-report`, so the p99 export can be scoped
+  the same way.
 
 - **0.95.0** — `--endpoint NAME` filter for the one-shot
   `--cert-expiry-report`: the text, CSV, and JSON reports scoped
