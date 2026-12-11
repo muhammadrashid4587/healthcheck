@@ -445,7 +445,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   cert fires again when it enters the window; the alert and when
   it fired show on the dashboard and in `GET /api/status`.
   `--cert-expiry-alert` fires the same alert once from the
-  command line and exits, for a cron job or a manual check.
+  command line and exits, for a cron job or a manual check;
+  `--endpoint NAME` scopes it to one endpoint — only that
+  endpoint is evaluated, so another endpoint's expiring
+  certificate neither pages nor is recorded as alerted — and
+  an unknown name is a usage error (exit 2), checked before
+  the no-webhook early return so a typo cannot pass silently.
   `--cert-expiry-report` prints every endpoint's certificate
   expiry as plain text — days left, soonest first, with a
   summary line (with `--cert-expiry-out PATH` to write it to a
@@ -831,7 +836,8 @@ normally without it.
   `--cert-expiry-alert` fires the same alerts once from the
   command line and exits, for a cron job or a manual check (with
   no webhook configured anywhere, it prints a note and sends
-  nothing).
+  nothing); `--endpoint NAME` scopes it to one endpoint, and an
+  unknown name is a usage error (exit 2).
   The same URL also receives SLA breach alerts: when a month's SLA
   report shows an endpoint below its `sla_target`, one POST goes
   out per endpoint per month with
@@ -2519,8 +2525,36 @@ make test   # python3 -m unittest discover -s tests -v
   only the named endpoint is evaluated, so a cron job can page
   for one service without alerting on the rest of the estate;
   an unknown name is a usage error (exit 2) — done in 0.111.0.
+- [x] `--endpoint NAME` scoping for `--cert-expiry-alert`:
+  only the named endpoint is evaluated, so a cron job can page
+  for one service without alerting on the rest of the estate;
+  an unknown name is a usage error (exit 2) — done in 0.112.0.
 
 ## Changelog
+
+- **0.112.0** — `--endpoint NAME` scoping for
+  `--cert-expiry-alert`: `--cert-expiry-alert --endpoint api`
+  evaluates only that endpoint's certificate expiry, the
+  cert-expiry twin of the `--latency-p99-alert` scoping
+  (0.111.0), so a cron job can page for one service without
+  alerting on the rest of the estate. The scoped endpoints are
+  the same filter the one-shot reports apply, handed to the
+  shared `CertExpiryAlerter`, so the payload, the per-endpoint
+  webhook routing, and the one-alert-per-certificate record
+  are unchanged — another endpoint's expiring certificate
+  neither pages nor is recorded as alerted by a run that named
+  one service, and scoping to an endpoint outside its warning
+  window, or with no certificate, sends nothing. An unknown
+  name is a usage error (exit 2, nothing sent), like the
+  reports, and it is checked before the no-webhook early
+  return, so a typo cannot pass silently just because nothing
+  could have been sent anyway. Honest limits: one endpoint at
+  a time, no comma list, and this scopes which endpoints are
+  evaluated, not the history read; a scoped endpoint with no
+  webhook route of its own still sends nothing. The roadmap
+  is exhausted again; every one-shot alert and report now
+  takes `--endpoint NAME`. Next: `--endpoint NAME` scoping
+  for the one-shot `--readyz` probe.
 
 - **0.111.0** — `--endpoint NAME` scoping for
   `--latency-p99-alert`: `--latency-p99-alert --endpoint api`

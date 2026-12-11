@@ -2318,6 +2318,7 @@ def main(argv=None):
                              "--sla-report, --sla-alert, "
                              "--latency-p95-alert, "
                              "--latency-p99-alert, "
+                             "--cert-expiry-alert, "
                              "--uptime-report, "
                              "--downtime-report, "
                              "--cert-expiry-report, "
@@ -2489,6 +2490,7 @@ def main(argv=None):
                                           or args.sla_alert
                                           or args.latency_p95_alert
                                           or args.latency_p99_alert
+                                          or args.cert_expiry_alert
                                           or args.uptime_report
                                           or args.downtime_report
                                           or args.cert_expiry_report
@@ -2497,7 +2499,7 @@ def main(argv=None):
         parser.error("--endpoint needs --status, --incidents, "
                      "--sla-report, --sla-alert, "
                      "--latency-p95-alert, --latency-p99-alert, "
-                     "--uptime-report, "
+                     "--cert-expiry-alert, --uptime-report, "
                      "--downtime-report, --cert-expiry-report, "
                      "--latency-p95-report, or --latency-p99-report")
     if args.uptime_out and not args.uptime_report:
@@ -2924,11 +2926,26 @@ def main(argv=None):
     if args.cert_expiry_alert:
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
+        endpoints = cfg.get("endpoints", [])
+        if args.endpoint is not None:
+            scoped = [ep for ep in endpoints
+                      if ep["name"] == args.endpoint]
+            if not scoped:
+                # An unknown --endpoint: an error, not a silent
+                # no-op — same rule as --latency-p99-alert,
+                # checked before the no-webhook return below so
+                # a typo cannot pass just because nothing could
+                # have been sent anyway.
+                parser.error(f"unknown endpoint: {args.endpoint}")
+            endpoints = scoped
         cert_alerter = make_cert_alerter(cfg, args)
         if cert_alerter is None:
             print("No webhook configured; no cert expiry alert sent.")
             return 0
-        sent = cert_alerter.maybe_alert(history, cfg.get("endpoints", []))
+        # Only the scoped endpoints are evaluated, so another
+        # endpoint's expiring certificate neither pages nor is
+        # recorded as alerted by a run that named one service.
+        sent = cert_alerter.maybe_alert(history, endpoints)
         if sent:
             for payload in sent:
                 print(f"Cert expiry alert sent for "
