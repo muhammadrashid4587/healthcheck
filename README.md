@@ -94,8 +94,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   script can tell a 1-hour p95 from a 24-hour one. Shown as
   `ALERT 812.3 > 400 ms` in the
   dashboard's Latency p95 alert column (with the time the alert
-  fired appended) and as `latency_p95_alert: true` in `GET
-  /api/status`. Set in the config file or with
+  fired appended), as `latency_p95_alert: true` in `GET
+  /api/status`, and as a `healthcheck_latency_p95_alert` gauge
+  (1 when breaching, 0 when inside) in `GET /metrics`. Set in
+  the config file or with
   `--latency-p95-threshold NAME=MS` (repeatable, flag wins); a
   bad value is rejected at config load, and a SIGHUP reload
   picks up changes.
@@ -2575,8 +2577,33 @@ make test   # python3 -m unittest discover -s tests -v
   rendered, so a per-service bookmark shows one service; an
   unknown name is a 400 with a JSON error, like the `/api/*`
   reports — done in 0.116.0.
+- [x] `healthcheck_latency_p95_alert` gauge in `GET /metrics`:
+  1 when an endpoint's windowed p95 exceeds its
+  `latency_p95_threshold_ms`, 0 when inside it, omitted with no
+  threshold or no data — the p95 twin of the p99 alert gauge, so
+  a Prometheus rule can watch both latency alerts — done in
+  0.117.0.
 
 ## Changelog
+
+- **0.117.0** — `healthcheck_latency_p95_alert` gauge in
+  `GET /metrics`: the p99 latency alert had a Prometheus gauge
+  (1 when breaching, 0 when inside) but the older p95 alert did
+  not, so a Prometheus rule could watch the tail breach while
+  the p95 breach the dashboard and `GET /api/status` show was
+  invisible to a scrape. The gauge reads the same
+  `endpoint_latency_p95_alert` the API reports as
+  `latency_p95_alert`, over the same per-endpoint window (its
+  own `latency_p95_window_hours`, else the configured default),
+  so the gauge and the API can never disagree. Omitted when the
+  endpoint has no threshold or no recorded latencies in the
+  window — no data is not a breach, same as the p99 gauge.
+  Honest limits: it is the current breach state only, like the
+  p99 gauge — no alerted-at timestamp series, and a scrape
+  between crossings sees whatever state holds then. Next:
+  propose the next real thing from the project's purpose (not
+  `GET /healthz` filtering — liveness is about the monitor,
+  not an endpoint).
 
 - **0.116.0** — `?endpoint=NAME` filtering for the dashboard
   `GET /`: `GET /?endpoint=api` renders only that endpoint's

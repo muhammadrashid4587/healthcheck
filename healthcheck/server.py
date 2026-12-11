@@ -1816,6 +1816,14 @@ def render_metrics(history, endpoints, now=None,
       Skipped and maintenance checks never ran and are excluded;
       failed checks count. Omitted when there are no recorded
       latencies in the window.
+    - ``healthcheck_latency_p95_alert`` (gauge): 1 when the
+      endpoint's windowed p95 exceeds its
+      ``latency_p95_threshold_ms``, 0 when it is inside it — from
+      the same ``endpoint_latency_p95_alert`` GET /api/status
+      reads as ``latency_p95_alert``, over the same window, so
+      the gauge and the API can never disagree. Omitted when the
+      endpoint has no threshold or no recorded latencies in the
+      window — no data is not a breach.
     - ``healthcheck_latency_p99_alert`` (gauge): 1 when the
       endpoint's windowed p99 exceeds its
       ``latency_p99_threshold_ms``, 0 when it is inside it — from
@@ -1947,6 +1955,25 @@ def render_metrics(history, endpoints, now=None,
                      f"{summary['sum']}")
         lines.append(f'healthcheck_latency_ms_count{{name="{name}"}} '
                      f"{summary['count']}")
+    lines.append("# HELP healthcheck_latency_p95_alert Whether the "
+                 "endpoint's windowed p95 latency exceeds its "
+                 "latency_p95_threshold_ms (1) or is inside it (0), "
+                 "over the endpoint's p95 window (the configured "
+                 f"default, {latency_p95_window_hours:g} hours, unless "
+                 "the endpoint sets its own "
+                 "latency_p95_window_hours).")
+    lines.append("# TYPE healthcheck_latency_p95_alert gauge")
+    for ep in endpoints:
+        ep_window = endpoint_p95_window_hours(
+            ep, latency_p95_window_hours)
+        state = endpoint_latency_p95_alert(
+            history, ep, now=now, window_hours=ep_window)
+        if state["threshold_ms"] is None or state["p95_ms"] is None:
+            continue
+        name = _prom_label(ep["name"])
+        lines.append(
+            f'healthcheck_latency_p95_alert{{name="{name}"}} '
+            f"{1 if state['alert'] else 0}")
     lines.append("# HELP healthcheck_latency_p99_alert Whether the "
                  "endpoint's windowed p99 latency exceeds its "
                  "latency_p99_threshold_ms (1) or is inside it (0), "
