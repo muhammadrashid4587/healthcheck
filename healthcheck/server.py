@@ -2282,6 +2282,66 @@ def healthz_payload(started_at, endpoints, now=None):
     }
 
 
+def readyz_payload(started_at, endpoints, history, now=None):
+    """Readiness payload for GET /readyz.
+
+    `started_at` is the epoch second the monitor started;
+    `endpoints` is the live endpoint list; `history` is the
+    recorded check history. The monitor is ready once it has
+    completed at least one check cycle since it started — every
+    configured endpoint has a check recorded at or after
+    `started_at` — so a supervisor can tell a monitor whose
+    checker loop never ran (or wedged before its first round)
+    from one that is actually checking. Readiness is about the
+    monitor, not the monitored endpoints: an endpoint that is
+    DOWN still counts as checked, so a failing service never
+    makes the monitor itself look unready. A check recorded
+    before `started_at` does not count — history loaded from
+    disk at startup is stale, and a restarted monitor whose
+    loop never runs again must not report ready on old data.
+    A skipped check counts: the loop reached that endpoint and
+    deliberately did not probe it (a dependency was down), so
+    the loop is running. With no endpoints configured the
+    monitor is never ready — there is nothing to check.
+    `pending_endpoints` names the endpoints still waiting for
+    their first check this run, so a supervisor can see what
+    is stuck; `reason` is None when ready.
+    """
+    ref = now if now is not None else time.time()
+    names = [ep["name"] for ep in endpoints]
+    checked = []
+    pending = []
+    for name in names:
+        current = history.current(name)
+        if current is not None and current["checked_at"] >= started_at:
+            checked.append(name)
+        else:
+            pending.append(name)
+    if not names:
+        status = "not_ready"
+        reason = "no endpoints configured"
+    elif pending:
+        status = "not_ready"
+        if not checked:
+            reason = "no checks recorded yet"
+        else:
+            reason = ("waiting for first check of: "
+                      + ", ".join(pending))
+    else:
+        status = "ready"
+        reason = None
+    return {
+        "status": status,
+        "version": __version__,
+        "started_at": started_at,
+        "uptime_seconds": max(0.0, ref - started_at),
+        "endpoints": len(names),
+        "checked_endpoints": len(checked),
+        "pending_endpoints": pending,
+        "reason": reason,
+    }
+
+
 def make_handler(history, endpoints, status_page_sources=None,
                  sla_alerts=None, cert_alerts=None, alert_records=None,
                  latency_p95_alerts=None, latency_p99_alerts=None,
@@ -2302,6 +2362,21 @@ def make_handler(history, endpoints, status_page_sources=None,
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
+                return
+            if self.path == "/readyz":
+                # 200 when the checker loop has completed at
+                # least one cycle since the monitor started, 503
+                # while it has not — a load balancer or supervisor
+                # must not send traffic to (or trust) a monitor
+                # that has not checked anything yet.
+                payload = readyz_payload(started_at, endpoints, history)
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(
+                    200 if payload["status"] == "ready" else 503)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
                 return
             if self.path == "/api/status":
                 payload = json.dumps(

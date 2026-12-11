@@ -2067,6 +2067,12 @@ def run_forever(cfg, host, port, args=None, config_path=None):
     # /api/latency-p95 (its default) follow a config change
     # without a restart.
     latency_p95_window = {"hours": latency_p95_window_hours(cfg, args)}
+    # The monitor's start time, captured before the checker thread
+    # starts: GET /healthz reports it as the start time, and GET
+    # /readyz only counts checks recorded at or after it, so a
+    # check from the first round is never older than the start
+    # time it is measured against.
+    started_at = time.time()
     thread = threading.Thread(
         target=monitor_loop,
         args=(cfg, history, path, args, stop),
@@ -2092,7 +2098,8 @@ def run_forever(cfg, host, port, args=None, config_path=None):
               cert_alerts=cert_alerts, alert_records=alert_records,
               latency_p95_alerts=latency_p95_alerts,
               latency_p99_alerts=latency_p99_alerts,
-              latency_p95_window=latency_p95_window)
+              latency_p95_window=latency_p95_window,
+              started_at=started_at)
     except KeyboardInterrupt:
         stop.set()
     finally:

@@ -2367,8 +2367,50 @@ make test   # python3 -m unittest discover -s tests -v
   without reading a config file, starting the monitor, or running
   any report, so a deploy script can ask the installed healthcheck
   what version it is — done in 0.99.0.
+- [x] `GET /readyz` readiness endpoint: the dashboard server
+  answers 200 once the checker loop has completed at least one
+  check cycle since the monitor started — every configured
+  endpoint has a check recorded — and 503 before that, with the
+  endpoints still waiting named, so a supervisor can tell a
+  wedged checker loop from a live one, the one thing
+  `GET /healthz` cannot say — done in 0.100.0.
+- [ ] Staleness-aware readiness: `GET /readyz` also goes
+  not-ready when no check has completed recently (no check
+  within N times the longest check interval), so a checker loop
+  that wedges after its first cycle is detected too, not only
+  one that never ran at all.
 
 ## Changelog
+
+- **0.100.0** — `GET /readyz` readiness endpoint on the dashboard
+  server: it answers 200 with a small JSON payload — `status`,
+  the running `version`, `started_at` (epoch seconds, when the
+  monitor started), `uptime_seconds`, the number of `endpoints`
+  watched, `checked_endpoints`, `pending_endpoints`, and a
+  `reason` — once every configured endpoint has a check recorded
+  since the monitor started, and 503 with the same payload
+  before that, so a supervisor or load balancer can tell a
+  monitor whose checker loop never ran (or wedged before its
+  first round) from one that is actually checking, the one thing
+  `GET /healthz` cannot say. Readiness is about the monitor,
+  not the monitored endpoints: a DOWN endpoint still counts as
+  checked, so a failing service never makes the monitor itself
+  look unready, and a skipped check counts too — the loop
+  reached that endpoint and deliberately did not probe it. The
+  payload comes from the shared `readyz_payload` the route
+  serves, and the start time is captured in `run_forever`
+  before the checker thread starts, so a check from the first
+  round is never older than the start time it is measured
+  against. The payload reports the same `__version__`
+  `--version` prints and `GET /healthz` reports, so the flag
+  and both endpoints can never disagree. Honest limits: it
+  proves the loop completed at least one full cycle — a loop
+  that wedges after that still reports ready, and history
+  loaded from disk at startup is stale, so a check recorded
+  before this run started does not count. The roadmap is
+  exhausted again; the natural next item is staleness-aware
+  readiness, so a loop that wedges after its first cycle is
+  detected too. Next: staleness-aware readiness.
 
 - **0.99.0** — `--version` flag: it prints `healthcheck 0.99.0`
   and exits 0, using argparse's version action, so it answers
