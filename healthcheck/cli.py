@@ -2167,7 +2167,9 @@ def main(argv=None):
                              "SKIPPED, or UNKNOWN (never checked) — "
                              "no monitor starts, so a script can read "
                              "the full status without scraping the "
-                             "dashboard")
+                             "dashboard; --endpoint NAME scopes it to "
+                             "one endpoint, and the exit code then "
+                             "judges only that endpoint")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--once", action="store_true",
@@ -2312,8 +2314,9 @@ def main(argv=None):
                         help="write the --incidents output to PATH "
                              "instead of printing it")
     parser.add_argument("--endpoint", default=None, metavar="NAME",
-                        help="with --incidents, --uptime-report, "
-                             "--downtime-report, --cert-expiry-report, "
+                        help="with --status, --incidents, "
+                             "--uptime-report, --downtime-report, "
+                             "--cert-expiry-report, "
                              "--latency-p95-report, or "
                              "--latency-p99-report: export only "
                              "this endpoint (an unknown name is an "
@@ -2476,13 +2479,15 @@ def main(argv=None):
             and not args.incidents:
         parser.error("--incidents-format, --incidents-out "
                      "and --limit need --incidents")
-    if args.endpoint is not None and not (args.incidents
+    if args.endpoint is not None and not (args.status
+                                          or args.incidents
                                           or args.uptime_report
                                           or args.downtime_report
                                           or args.cert_expiry_report
                                           or args.latency_p95_report
                                           or args.latency_p99_report):
-        parser.error("--endpoint needs --incidents, --uptime-report, "
+        parser.error("--endpoint needs --status, --incidents, "
+                     "--uptime-report, "
                      "--downtime-report, --cert-expiry-report, "
                      "--latency-p95-report, or --latency-p99-report")
     if args.uptime_out and not args.uptime_report:
@@ -2909,12 +2914,28 @@ def main(argv=None):
         # status is the snapshot's: an unconfirmed failure below
         # the flap threshold still shows UP and exits 0, exactly
         # as GET /api/status reports it.
+        endpoints = cfg.get("endpoints", [])
+        if args.endpoint is not None:
+            scoped = [ep for ep in endpoints
+                      if ep["name"] == args.endpoint]
+            if not scoped:
+                # An unknown --endpoint: an error, not an empty
+                # payload — same rule as the reports, so a typo
+                # does not silently report on nothing (and exit
+                # 0 on the empty list).
+                parser.error(f"unknown endpoint: {args.endpoint}")
+            endpoints = scoped
         try:
             sources = merged_status_page_sources(cfg, args)
         except ValueError as exc:
             parser.error(str(exc))
+        # The payload covers only the scoped endpoints, built by
+        # the shared `status_payload_from_history` — so the
+        # scoped row is the same row the unscoped flag (and GET
+        # /api/status) serves, and the exit code below judges
+        # only the rows actually printed.
         payload = status_payload_from_history(
-            history, cfg.get("endpoints", []),
+            history, endpoints,
             status_page_sources=sources,
             latency_p95_window_hours=latency_p95_window_hours(
                 cfg, args))

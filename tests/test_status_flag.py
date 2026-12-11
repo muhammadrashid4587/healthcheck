@@ -254,12 +254,89 @@ class StatusFlagTests(unittest.TestCase):
             code, _ = _run(["--config", cfg_path, "--status"])
             self.assertEqual(code, 0)
 
-    def test_status_with_endpoint_is_a_usage_error(self):
-        # --status covers every configured endpoint, like the
-        # live endpoint — --endpoint does not scope it.
+    def test_status_endpoint_scopes_payload_and_exit_code(self):
+        # --endpoint NAME scopes --status the way it scopes the
+        # reports: only that endpoint's row is printed, and the
+        # exit code judges only that row — a DOWN db does not
+        # fail a scoped check of an UP web, and vice versa.
+        with tempfile.TemporaryDirectory() as d:
+            hist_path = os.path.join(d, "history.json")
+            now = time.time()
+            self._write_history(hist_path, [
+                _result("web", True, now - 5),
+                _result("db", False, now - 5)])
+            cfg_path = self._write_config(d, hist_path)
+            code, out = _run(["--config", cfg_path, "--status",
+                              "--endpoint", "web"])
+            self.assertEqual(code, 0)
+            payload = json.loads(out)
+            self.assertEqual(
+                [(ep["name"], ep["status"])
+                 for ep in payload["endpoints"]],
+                [("web", "UP")])
+            self.assertEqual(payload["status_page_sources"], [])
+            code, out = _run(["--config", cfg_path, "--status",
+                              "--endpoint", "db"])
+            self.assertEqual(code, 1)
+            self.assertEqual(
+                [(ep["name"], ep["status"])
+                 for ep in json.loads(out)["endpoints"]],
+                [("db", "DOWN")])
+
+    def test_status_endpoint_row_matches_unscoped_row(self):
+        # The scoped row comes from the same shared
+        # status_payload_from_history, so it is the row the
+        # unscoped flag prints for that endpoint (downtime of an
+        # ongoing outage accrues to each build's own "now" and
+        # is not compared).
+        with tempfile.TemporaryDirectory() as d:
+            hist_path = os.path.join(d, "history.json")
+            now = time.time()
+            self._write_history(hist_path, [
+                _result("web", True, now - 5),
+                _result("db", True, now - 5)])
+            cfg_path = self._write_config(d, hist_path)
+            _, out = _run(["--config", cfg_path, "--status"])
+            unscoped = {ep["name"]: ep
+                        for ep in json.loads(out)["endpoints"]}
+            code, out = _run(["--config", cfg_path, "--status",
+                              "--endpoint", "db"])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["endpoints"],
+                             [unscoped["db"]])
+
+    def test_status_endpoint_unknown_is_a_usage_error(self):
+        # An unknown name is a usage error (exit 2), like the
+        # reports — not an empty payload, which would exit 0
+        # and let a typo pass a gate.
         with tempfile.TemporaryDirectory() as d:
             cfg_path = self._write_config(d)
-            code, _ = _run(["--config", cfg_path, "--status",
+            code, out = _run(["--config", cfg_path, "--status",
+                              "--endpoint", "nope"])
+            self.assertEqual(code, 2)
+            self.assertEqual(out, "")
+
+    def test_status_endpoint_never_checked_exits_1(self):
+        with tempfile.TemporaryDirectory() as d:
+            hist_path = os.path.join(d, "history.json")
+            now = time.time()
+            self._write_history(hist_path, [
+                _result("web", True, now - 5)])
+            cfg_path = self._write_config(d, hist_path)
+            code, out = _run(["--config", cfg_path, "--status",
+                              "--endpoint", "db"])
+            self.assertEqual(code, 1)
+            self.assertEqual(
+                json.loads(out)["endpoints"][0]["status"],
+                "UNKNOWN")
+
+    def test_endpoint_without_status_or_report_is_usage_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg_path = self._write_config(d)
+            code, _ = _run(["--config", cfg_path,
+                            "--endpoint", "web"])
+            self.assertEqual(code, 2)
+            code, _ = _run(["--config", cfg_path, "--healthz",
                             "--endpoint", "web"])
             self.assertEqual(code, 2)
 

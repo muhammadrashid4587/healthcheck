@@ -405,7 +405,13 @@ endpoint, and serves a small status dashboard over `http.server`.
   like the static status page; and the exit code follows the
   snapshot status, so an unconfirmed failure below the flap
   threshold still shows UP and exits 0, exactly as
-  `GET /api/status` reports it.
+  `GET /api/status` reports it. `--endpoint NAME` scopes the
+  flag the way it scopes the reports: only that endpoint's row
+  is printed (the same row the unscoped flag and
+  `GET /api/status` serve, from the shared
+  `status_payload_from_history`), the exit code judges only
+  that endpoint, and an unknown name is a usage error (exit 2)
+  rather than an empty payload that would exit 0.
 - A `--version` flag: `python3 -m healthcheck.cli --version` prints
   `healthcheck 0.99.0` and exits 0 — no config file is read, no
   monitor starts, and no report runs, so a deploy script can ask the
@@ -598,6 +604,7 @@ print the full status payload `GET /api/status` serves
 python3 -m healthcheck.cli --config config.json --healthz
 python3 -m healthcheck.cli --config config.json --readyz
 python3 -m healthcheck.cli --config config.json --status
+python3 -m healthcheck.cli --config config.json --status --endpoint api
 ```
 
 Generate a static status page from the persisted history (needs
@@ -2452,8 +2459,37 @@ make test   # python3 -m unittest discover -s tests -v
   or UNKNOWN, so a script can read the full status without
   starting the monitor or scraping the dashboard — done in
   0.104.0.
+- [x] `--endpoint NAME` scoping for `--status`: only that
+  endpoint's row is printed and the exit code judges only that
+  endpoint, the way the reports already scope; an unknown name
+  is a usage error (exit 2) — done in 0.105.0.
 
 ## Changelog
+
+- **0.105.0** — `--endpoint NAME` scoping for the one-shot
+  `--status` flag: `--status --endpoint api` prints only that
+  endpoint's row of the same JSON payload `GET /api/status`
+  serves, and the exit code judges only that endpoint — 0 when
+  it is UP or in MAINTENANCE, 1 when it is DOWN, SKIPPED, or
+  UNKNOWN — so a script can gate on one service without parsing
+  (or being failed by) the rest of the estate, the way the
+  reports already scope with `--endpoint`. The scoped payload
+  is built by the shared `status_payload_from_history` over
+  just the named endpoint, so the row is the same row the
+  unscoped flag and the live endpoint serve (status page
+  sources and the p95 window still pass through), and an
+  unknown name is a usage error (exit 2, nothing printed),
+  like the reports — never an empty payload, which would exit
+  0 and let a typo pass a gate. `--endpoint` with neither
+  `--status` nor a report is still a usage error. Honest
+  limits: the live `GET /api/status` has no `?endpoint=` filter
+  yet, so the scoped row can only be had from the flag; and the
+  snapshot limits from 0.104.0 still apply (no live alert
+  records, persisted history rather than a live monitor). The
+  roadmap is exhausted again; the natural next item is
+  `?endpoint=NAME` filtering for `GET /api/status`, so a script
+  polling the live endpoint can ask for one endpoint the way
+  the flag now can. Next: `?endpoint=` for `GET /api/status`.
 
 - **0.104.0** — One-shot status check: `--status` prints the same
   JSON payload `GET /api/status` serves — `generated_at` and the
