@@ -2316,6 +2316,7 @@ def main(argv=None):
     parser.add_argument("--endpoint", default=None, metavar="NAME",
                         help="with --status, --incidents, "
                              "--sla-report, --sla-alert, "
+                             "--latency-p95-alert, "
                              "--uptime-report, "
                              "--downtime-report, "
                              "--cert-expiry-report, "
@@ -2485,13 +2486,15 @@ def main(argv=None):
                                           or args.incidents
                                           or args.sla_report
                                           or args.sla_alert
+                                          or args.latency_p95_alert
                                           or args.uptime_report
                                           or args.downtime_report
                                           or args.cert_expiry_report
                                           or args.latency_p95_report
                                           or args.latency_p99_report):
         parser.error("--endpoint needs --status, --incidents, "
-                     "--sla-report, --sla-alert, --uptime-report, "
+                     "--sla-report, --sla-alert, "
+                     "--latency-p95-alert, --uptime-report, "
                      "--downtime-report, --cert-expiry-report, "
                      "--latency-p95-report, or --latency-p99-report")
     if args.uptime_out and not args.uptime_report:
@@ -2854,11 +2857,26 @@ def main(argv=None):
     if args.latency_p95_alert:
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
+        endpoints = cfg.get("endpoints", [])
+        if args.endpoint is not None:
+            scoped = [ep for ep in endpoints
+                      if ep["name"] == args.endpoint]
+            if not scoped:
+                # An unknown --endpoint: an error, not a silent
+                # no-op — same rule as --sla-alert, checked
+                # before the no-webhook return below so a typo
+                # cannot pass just because nothing could have
+                # been sent anyway.
+                parser.error(f"unknown endpoint: {args.endpoint}")
+            endpoints = scoped
         p95_alerter = make_latency_p95_alerter(cfg, args)
         if p95_alerter is None:
             print("No webhook configured; no latency p95 alert sent.")
             return 0
-        sent = p95_alerter.maybe_alert(history, cfg.get("endpoints", []))
+        # Only the scoped endpoints are evaluated, so another
+        # endpoint's breach neither pages nor is recorded as
+        # alerted by a run that named one service.
+        sent = p95_alerter.maybe_alert(history, endpoints)
         if sent:
             for payload in sent:
                 print(f"Latency p95 alert sent for "

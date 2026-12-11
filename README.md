@@ -57,7 +57,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   alerts once from the command line and exits, for a cron job or
   a manual check — a fresh process carries no record of an
   earlier crossing, so a sustained breach pages again on the
-  next run. `--latency-p95-report` prints every endpoint's
+  next run; `--endpoint NAME` scopes it to one endpoint — only
+  that endpoint is evaluated, so another endpoint's breach
+  neither pages nor is recorded as alerted — and an unknown
+  name is a usage error (exit 2), checked before the no-webhook
+  early return so a typo cannot pass silently. `--latency-p95-report` prints every endpoint's
   windowed p95 against its threshold as plain text — alerting
   first (worst overage first), with a summary line (with
   `--latency-p95-out PATH` to write it to a file instead, and
@@ -2502,8 +2506,36 @@ make test   # python3 -m unittest discover -s tests -v
   named endpoint is evaluated, so a cron job can page for one
   service without alerting on the rest of the estate; an
   unknown name is a usage error (exit 2) — done in 0.109.0.
+- [x] `--endpoint NAME` scoping for `--latency-p95-alert`:
+  only the named endpoint is evaluated, so a cron job can page
+  for one service without alerting on the rest of the estate;
+  an unknown name is a usage error (exit 2) — done in 0.110.0.
 
 ## Changelog
+
+- **0.110.0** — `--endpoint NAME` scoping for
+  `--latency-p95-alert`: `--latency-p95-alert --endpoint api`
+  evaluates only that endpoint's windowed p95 breach, the p95
+  twin of the `--sla-alert` scoping (0.109.0), so a cron job
+  can page for one service without alerting on the rest of the
+  estate. The scoped endpoints are the same filter the
+  one-shot reports apply, handed to the shared
+  `LatencyP95Alerter`, so the payload, the per-endpoint webhook
+  routing, and the one-alert-per-crossing record are unchanged
+  — another endpoint's breach neither pages nor is recorded
+  as alerted by a run that named one service, and scoping to
+  a met or threshold-less endpoint sends nothing. An unknown
+  name is a usage error (exit 2, nothing sent), like the
+  reports, and it is checked before the no-webhook early
+  return, so a typo cannot pass silently just because nothing
+  could have been sent anyway. Honest limits: one endpoint at
+  a time, no comma list, and this scopes which endpoints are
+  evaluated, not the history read; a scoped endpoint with no
+  webhook route of its own still sends nothing. The roadmap
+  is exhausted again; `--endpoint NAME` does not scope the
+  one-shot `--latency-p99-alert` yet (it is rejected there),
+  so that is the natural next parity item. Next:
+  `--endpoint NAME` scoping for `--latency-p99-alert`.
 
 - **0.109.0** — `--endpoint NAME` scoping for `--sla-alert`:
   `--sla-alert 2026-11 --endpoint api` evaluates only that
