@@ -20,7 +20,7 @@ too, and that alert shows on the dashboard and in GET
 /api/status as well.
 """
 
-__version__ = "0.101.0"
+__version__ = "0.102.0"
 
 from .alerts import (CertExpiryAlerter, LatencyP95Alerter,
                      LatencyP99Alerter, SlaBreachAlerter,
@@ -96,7 +96,7 @@ from .server import (cert_expiry_report_payload,
                      latency_p95_report_payload, latency_p95_snapshot,
                      latency_p95_summary, latency_p99_snapshot,
                      latency_p99_summary, latency_sparkline,
-                     readyz_payload,
+                     readyz_payload, readyz_payload_from_history,
                      render_cert_expiry_report,
                      render_cert_expiry_report_csv,
                      render_cert_expiry_report_json,
@@ -207,6 +207,7 @@ __all__ = [
     "parse_max_latency",
     "parse_month",
     "readyz_payload",
+    "readyz_payload_from_history",
     "recent_incidents",
     "reload_config",
     "render_digest_email",

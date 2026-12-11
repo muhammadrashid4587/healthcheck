@@ -43,6 +43,7 @@ from .remote import fetch_remote_status
 from .server import (cert_expiry_snapshot, downtime_snapshot,
                      latency_p95_snapshot,
                      latency_p99_snapshot,
+                     readyz_payload_from_history,
                      render_cert_expiry_report,
                      render_cert_expiry_report_csv,
                      render_cert_expiry_report_json,
@@ -2131,6 +2132,18 @@ def main(argv=None):
                              "no config file is read, so a deploy script "
                              "can ask the installed healthcheck what "
                              "version it is")
+    parser.add_argument("--readyz", action="store_true",
+                        help="print the readiness payload (the same JSON "
+                             "GET /readyz serves — status, version, "
+                             "started_at, uptime_seconds, endpoints, "
+                             "checked_endpoints, pending_endpoints, "
+                             "last_check_at, staleness_seconds, "
+                             "staleness_threshold_seconds, reason) from "
+                             "the persisted history and exit 0 when the "
+                             "monitor is ready, 1 when it is not — no "
+                             "monitor starts, so a deploy script or CI "
+                             "can probe readiness without scraping the "
+                             "dashboard")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--once", action="store_true",
@@ -2825,6 +2838,21 @@ def main(argv=None):
         else:
             print("No certificates expiring soon to alert on.")
         return 0
+    if args.readyz:
+        path = history_path(cfg, args)
+        history = load_history(path, maxlen=cfg.get("history", 100))
+        # The same payload GET /readyz serves, judged from the
+        # persisted history instead of a live monitor — the
+        # start time is the earliest recorded check (see
+        # readyz_payload_from_history), since the history file
+        # carries no start time of its own. Exit 0 when ready,
+        # 1 when not, so a deploy script or CI can probe
+        # readiness from the exit code as well as the JSON.
+        payload = readyz_payload_from_history(
+            history, cfg.get("endpoints", []),
+            interval_seconds=cfg.get("interval_seconds", 30))
+        print(json.dumps(payload, indent=2))
+        return 0 if payload["status"] == "ready" else 1
     if args.check is not None:
         name = None if args.check == "__all__" else args.check
         try:

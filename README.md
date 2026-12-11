@@ -375,7 +375,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   (`staleness_threshold_seconds`). Readiness is about the
   monitor, not the monitored endpoints: a DOWN endpoint still
   counts as checked, so a failing service never makes the
-  monitor itself look unready.
+  monitor itself look unready. `--readyz` prints the same
+  payload from the persisted history and exits 0 when the
+  monitor is ready, 1 when it is not, so a deploy script or CI
+  can probe readiness without starting the monitor or scraping
+  the dashboard.
 - A `--version` flag: `python3 -m healthcheck.cli --version` prints
   `healthcheck 0.99.0` and exits 0 — no config file is read, no
   monitor starts, and no report runs, so a deploy script can ask the
@@ -555,6 +559,13 @@ history is written, no alert fires, no dashboard starts:
 ```sh
 python3 -m healthcheck.cli --config config.json --check
 python3 -m healthcheck.cli --config config.json --check api
+```
+
+Probe readiness from the persisted history, without starting the
+monitor (exit 0 when ready, 1 when not):
+
+```sh
+python3 -m healthcheck.cli --config config.json --readyz
 ```
 
 Generate a static status page from the persisted history (needs
@@ -2393,13 +2404,38 @@ make test   # python3 -m unittest discover -s tests -v
   within three times the longest check interval), so a checker
   loop that wedges after its first cycle is detected too, not
   only one that never ran at all — done in 0.101.0.
-- [ ] One-shot readiness check: `--readyz` prints the same
+- [x] One-shot readiness check: `--readyz` prints the same
   readiness payload `GET /readyz` serves and exits 0 when the
   monitor is ready, 1 when it is not, so a deploy script or CI
   can probe readiness without starting the monitor or scraping
-  the dashboard.
+  the dashboard — done in 0.102.0.
 
 ## Changelog
+
+- **0.102.0** — One-shot readiness check: `--readyz` prints the
+  same JSON payload `GET /readyz` serves — `status`, the running
+  `version`, `started_at`, `uptime_seconds`, `endpoints`,
+  `checked_endpoints`, `pending_endpoints`, `last_check_at`,
+  `staleness_seconds`, `staleness_threshold_seconds`, and `reason`
+  — from the persisted history (needs `history_file` in the
+  config, or `--history-file`), and exits 0 when the monitor is
+  ready, 1 when it is not, so a deploy script or CI can probe
+  readiness from the exit code as well as the JSON, without
+  starting the monitor or scraping the dashboard. The payload
+  comes from the shared `readyz_payload` the route serves, so
+  the flag and the endpoint can never disagree about the same
+  history. Honest limits: the persisted history carries no start
+  time, so `started_at` is the earliest recorded check — a lower
+  bound on when the monitor actually started, not the true start
+  (the bounded history can truncate an older past); and the flag
+  judges the persisted history, not the live loop, so a monitor
+  that wedged after its last save still looks ready until the
+  staleness window passes, and with no history file configured
+  there is no history to judge, so it always reports not-ready.
+  The roadmap is exhausted again; the natural next item is a
+  one-shot `--healthz` flag, the liveness twin of `--readyz`, so
+  a deploy script can ask whether the monitor process is alive
+  without starting one. Next: one-shot `--healthz` flag.
 
 - **0.101.0** — Staleness-aware readiness: `GET /readyz` also
   goes not-ready (503) when no check has completed recently —

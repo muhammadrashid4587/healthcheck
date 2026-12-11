@@ -2405,6 +2405,40 @@ def readyz_payload(started_at, endpoints, history, now=None,
     }
 
 
+def readyz_payload_from_history(history, endpoints, interval_seconds=30,
+                                now=None):
+    """One-shot readiness payload from persisted history.
+
+    The same payload `GET /readyz` serves, judged from a history
+    file instead of a live monitor — for the `--readyz` flag, so a
+    deploy script or CI can probe readiness without starting the
+    monitor. The persisted history carries no start time, so
+    `started_at` is the earliest recorded check: a lower bound on
+    when the monitor actually started (the bounded history can
+    truncate an older past, so it is not the true start — every
+    recorded check is at or after it, so every recorded check
+    counts, and an endpoint with no recorded check is pending).
+    With no recorded checks at all, `started_at` is `now` and the
+    payload reports not-ready, like a live monitor that has never
+    checked anything. Everything else — the staleness window, the
+    pending list, the reason — comes from the shared
+    `readyz_payload`, so the flag and the endpoint can never
+    disagree about the same history.
+    """
+    ref = now if now is not None else time.time()
+    earliest = None
+    for name in history.names():
+        for entry in history.recent(name, history.maxlen):
+            checked_at = entry.get("checked_at")
+            if checked_at is None:
+                continue
+            if earliest is None or checked_at < earliest:
+                earliest = checked_at
+    started_at = earliest if earliest is not None else ref
+    return readyz_payload(started_at, endpoints, history, now=ref,
+                          interval_seconds=interval_seconds)
+
+
 def make_handler(history, endpoints, status_page_sources=None,
                  sla_alerts=None, cert_alerts=None, alert_records=None,
                  latency_p95_alerts=None, latency_p99_alerts=None,
