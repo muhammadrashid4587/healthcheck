@@ -384,6 +384,28 @@ endpoint, and serves a small status dashboard over `http.server`.
   monitor is ready, 1 when it is not, so a deploy script or CI
   can probe readiness without starting the monitor or scraping
   the dashboard.
+- A one-shot status flag: `--status` prints the same JSON payload
+  `GET /api/status` serves — `generated_at` and the per-endpoint
+  status, uptime, latency, and incidents — from the persisted
+  history (needs `history_file` in the config, or
+  `--history-file`), and exits 0 when every endpoint is UP or in
+  MAINTENANCE, 1 when any is DOWN, SKIPPED, or UNKNOWN (never
+  checked), following the `--check` convention, so a script can
+  read the full status, and gate on the exit code, without
+  starting the monitor or scraping the dashboard. The payload
+  comes from the shared `status_snapshot` the route serves (via
+  `status_payload_from_history`, the twin of
+  `healthz_payload_from_history`), with the config's status page
+  sources and p95 window passed through, so the flag and the
+  endpoint can never disagree about the same history. A snapshot
+  carries no live alert records, so the alert-fired fields
+  (`sla_breach_alerted_at`, `cert_expiry_alerted_at`,
+  `latency_p95_alerted_at`, `latency_p99_alerted_at`,
+  `last_alerted_at`, `alert_cooldown_remaining_s`) are `null`,
+  like the static status page; and the exit code follows the
+  snapshot status, so an unconfirmed failure below the flap
+  threshold still shows UP and exits 0, exactly as
+  `GET /api/status` reports it.
 - A `--version` flag: `python3 -m healthcheck.cli --version` prints
   `healthcheck 0.99.0` and exits 0 — no config file is read, no
   monitor starts, and no report runs, so a deploy script can ask the
@@ -567,11 +589,15 @@ python3 -m healthcheck.cli --config config.json --check api
 
 Probe liveness and readiness from the persisted history, without
 starting the monitor (`--healthz` exits 0 when the status is ok,
-1 when it is not; `--readyz` exits 0 when ready, 1 when not):
+1 when it is not; `--readyz` exits 0 when ready, 1 when not), or
+print the full status payload `GET /api/status` serves
+(`--status` exits 0 when every endpoint is UP or in MAINTENANCE,
+1 when any is DOWN, SKIPPED, or UNKNOWN):
 
 ```sh
 python3 -m healthcheck.cli --config config.json --healthz
 python3 -m healthcheck.cli --config config.json --readyz
+python3 -m healthcheck.cli --config config.json --status
 ```
 
 Generate a static status page from the persisted history (needs
@@ -2420,8 +2446,47 @@ make test   # python3 -m unittest discover -s tests -v
   status is ok, 1 when it is not, so a deploy script or CI can
   ask for the liveness payload without starting the monitor or
   scraping the dashboard — done in 0.103.0.
+- [x] One-shot status check: `--status` prints the same full
+  status payload `GET /api/status` serves and exits 0 when every
+  endpoint is UP or in MAINTENANCE, 1 when any is DOWN, SKIPPED,
+  or UNKNOWN, so a script can read the full status without
+  starting the monitor or scraping the dashboard — done in
+  0.104.0.
 
 ## Changelog
+
+- **0.104.0** — One-shot status check: `--status` prints the same
+  JSON payload `GET /api/status` serves — `generated_at` and the
+  per-endpoint status, uptime (all-time / 24h / 7d / 30d),
+  downtime, latency and percentiles, incidents, and the rest —
+  from the persisted history (needs `history_file` in the config,
+  or `--history-file`), and exits 0 when every endpoint is UP or
+  in MAINTENANCE, 1 when any is DOWN, SKIPPED, or UNKNOWN (never
+  checked), following the `--check` convention, so a script can
+  read the full status, and gate on the exit code, without
+  starting the monitor or scraping the dashboard. The payload
+  comes from the shared `status_snapshot` the route serves (via
+  `status_payload_from_history`, the twin of
+  `healthz_payload_from_history` / `readyz_payload_from_history`),
+  with the config's status page sources and p95 window
+  (`latency_p95_window_hours` / `--latency-p95-default-window-hours`)
+  passed through, so the flag and the endpoint can never disagree
+  about the same history. Honest limits: a snapshot carries no
+  live alert records, so the alert-fired fields
+  (`sla_breach_alerted_at`, `cert_expiry_alerted_at`,
+  `latency_p95_alerted_at`, `latency_p99_alerted_at`,
+  `last_alerted_at`, `alert_cooldown_remaining_s`) are `null`,
+  like the static status page — the history file does not record
+  when an alert fired; the flag judges the persisted history, not
+  a live monitor, so a wedged monitor's last save still prints
+  (use `--readyz`'s staleness window to judge that); and the exit
+  code follows the snapshot status, so an unconfirmed failure
+  below the flap threshold still shows UP and exits 0, exactly as
+  `GET /api/status` reports it — `--check` is the flag that fails
+  on a single failed check. The roadmap is exhausted again; the
+  natural next item is `--endpoint NAME` scoping for `--status`,
+  so a script can ask for one endpoint's status the way the
+  reports already can. Next: `--endpoint` scoping for `--status`.
 
 - **0.103.0** — One-shot liveness check: `--healthz` prints the
   same JSON payload `GET /healthz` serves — `status`, the running

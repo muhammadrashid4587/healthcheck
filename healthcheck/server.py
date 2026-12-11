@@ -828,6 +828,36 @@ def status_snapshot(history, endpoints, now=None,
     return snapshot
 
 
+def status_payload_from_history(history, endpoints, now=None,
+                                status_page_sources=None,
+                                latency_p95_window_hours=24):
+    """One-shot status payload from persisted history.
+
+    The same payload `GET /api/status` serves, built from a history
+    file instead of a live monitor — for the ``--status`` flag, so
+    a script can read the full status (per-endpoint status, uptime,
+    latency, incidents, ...) without starting the monitor or
+    scraping the dashboard. Everything comes from the shared
+    `status_snapshot` the route serves, so the flag and the
+    endpoint can never disagree about the same history.
+
+    A snapshot carries no live alert records, so the alert-fired
+    fields the live payload fills from the checker loop
+    (`sla_breach_alerted_at`, `cert_expiry_alerted_at`,
+    `latency_p95_alerted_at`, `latency_p99_alerted_at`,
+    `last_alerted_at`, `alert_cooldown_remaining_s`) are None
+    here, like the static status page — the history file does not
+    record when an alert fired. `status_page_sources` and
+    `latency_p95_window_hours` are the config values in effect,
+    passed through so the flag lists the same sources and judges
+    the percentiles over the same window as the live endpoint.
+    """
+    return status_snapshot(
+        history, endpoints, now=now,
+        status_page_sources=status_page_sources,
+        latency_p95_window_hours=latency_p95_window_hours)
+
+
 def sla_snapshot(history, endpoints, year=None, month=None):
     """The monthly SLA report as a JSON-ready dict: the same
     payload `--sla-report --sla-format json` writes, built from

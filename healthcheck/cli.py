@@ -59,7 +59,8 @@ from .server import (cert_expiry_snapshot, downtime_snapshot,
                      render_uptime_report,
                      render_uptime_report_csv,
                      render_uptime_report_json,
-                     serve, sla_snapshot, uptime_snapshot)
+                     serve, sla_snapshot, status_payload_from_history,
+                     uptime_snapshot)
 from .sla import (breaches, monthly_detail, monthly_uptime, parse_month,
                   render_sla_report, render_sla_report_csv,
                   render_sla_report_json, sla_report, validate_sla_targets)
@@ -2155,6 +2156,18 @@ def main(argv=None):
                              "monitor starts, so a deploy script or CI "
                              "can probe readiness without scraping the "
                              "dashboard")
+    parser.add_argument("--status", action="store_true",
+                        help="print the full status payload (the same "
+                             "JSON GET /api/status serves — "
+                             "generated_at and the per-endpoint "
+                             "status, uptime, latency, and incidents) "
+                             "from the persisted history and exit 0 "
+                             "when every endpoint is UP or in "
+                             "MAINTENANCE, 1 when any is DOWN, "
+                             "SKIPPED, or UNKNOWN (never checked) — "
+                             "no monitor starts, so a script can read "
+                             "the full status without scraping the "
+                             "dashboard")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--once", action="store_true",
@@ -2881,6 +2894,33 @@ def main(argv=None):
             interval_seconds=cfg.get("interval_seconds", 30))
         print(json.dumps(payload, indent=2))
         return 0 if payload["status"] == "ready" else 1
+    if args.status:
+        path = history_path(cfg, args)
+        history = load_history(path, maxlen=cfg.get("history", 100))
+        # The same payload GET /api/status serves, built from the
+        # persisted history instead of a live monitor (see
+        # status_payload_from_history) — the config's status page
+        # sources and p95 window go in too, so the flag lists the
+        # same sources and judges the percentiles over the same
+        # window as the live endpoint. Exit 0 when every endpoint
+        # is UP or in MAINTENANCE, 1 when any is DOWN, SKIPPED, or
+        # UNKNOWN, following the --check convention, so a script
+        # can gate on the exit code as well as parse the JSON. The
+        # status is the snapshot's: an unconfirmed failure below
+        # the flap threshold still shows UP and exits 0, exactly
+        # as GET /api/status reports it.
+        try:
+            sources = merged_status_page_sources(cfg, args)
+        except ValueError as exc:
+            parser.error(str(exc))
+        payload = status_payload_from_history(
+            history, cfg.get("endpoints", []),
+            status_page_sources=sources,
+            latency_p95_window_hours=latency_p95_window_hours(
+                cfg, args))
+        print(json.dumps(payload, indent=2))
+        return 0 if all(ep["status"] in ("UP", "MAINTENANCE")
+                        for ep in payload["endpoints"]) else 1
     if args.check is not None:
         name = None if args.check == "__all__" else args.check
         try:
