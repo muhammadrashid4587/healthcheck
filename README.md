@@ -510,7 +510,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   and latency p50/p95/p99 over the month, so the report can go
   into a spreadsheet or a script. `GET /api/sla` on the
   dashboard server serves the same JSON live (current month,
-  or `?month=YYYY-MM` for another month). While the monitor
+  or `?month=YYYY-MM` for another month), with
+  `?endpoint=NAME` to filter to one endpoint — the breaches
+  list then names only the row served — and an unknown name
+  is a 400 with a JSON error, like the other `/api/*`
+  reports. While the monitor
   runs, a breach is also alerted: the first time a month's report
   shows an endpoint below its target, one webhook POST goes out
   with the breach details (see `webhook_url` below — an
@@ -1412,7 +1416,11 @@ shortfall_pct`); the JSON is `{"month", "endpoints": [...],
 The same JSON is also served live while the monitor runs:
 `GET /api/sla` on the dashboard server returns the current
 month's report, and `GET /api/sla?month=2026-11` a past month
-(a bad month is a 400 with a JSON error). It is built from the
+(a bad month is a 400 with a JSON error).
+`GET /api/sla?month=2026-11&endpoint=api` filters to one
+endpoint — only that row is served and the breaches list names
+only it — and an unknown name is a 400 with a JSON error, like
+the other `/api/*` reports. It is built from the
 same computation as the export, so the two can never disagree.
 
 A breach is also alerted, not just reported: while the monitor
@@ -2474,8 +2482,36 @@ make test   # python3 -m unittest discover -s tests -v
   `--status --endpoint NAME`; an unknown name is a 400 with a
   JSON error, like the other `/api/*` reports — done in
   0.106.0.
+- [x] `?endpoint=NAME` filtering for `GET /api/sla`: only
+  that endpoint's row is served and the breaches list names
+  only it, so the live API scopes uniformly; an unknown name
+  is a 400 with a JSON error — done in 0.107.0.
 
 ## Changelog
+
+- **0.107.0** — `?endpoint=NAME` filtering for `GET /api/sla`:
+  `GET /api/sla?endpoint=api` (with or without
+  `?month=YYYY-MM`) serves only that endpoint's row of the
+  monthly SLA report, the last `/api/*` report that still
+  served every endpoint, so the live API now scopes uniformly.
+  The scoped payload is the shared `sla_snapshot` over just the
+  named endpoint, so the row is the same row the unfiltered
+  payload serves and the breaches list names only the row
+  served — filtering to a quiet endpoint never carries another
+  endpoint's breach along. An unknown name is a 400 with a JSON
+  error, like `GET /api/status` and the other reports, never an
+  empty payload a typo could pass a gate with; a known endpoint
+  with a bad month is still the same bad-month 400. The six
+  duplicated `?endpoint=` blocks in the handler (status,
+  latency-p95, latency-p99, uptime, downtime, cert-expiry) are
+  now one shared `_scoped_endpoints` helper that `/api/sla`
+  uses too, so the scoping rule lives in one place. Honest
+  limits: one endpoint at a time, no comma list, and this
+  scopes the rows served, not the history read. The roadmap is
+  exhausted again; `--endpoint NAME` does not scope the
+  one-shot `--sla-report` yet (it is rejected there), so that
+  is the natural next parity item. Next: `--endpoint NAME`
+  scoping for `--sla-report`.
 
 - **0.106.0** — `?endpoint=NAME` filtering for
   `GET /api/status`: `GET /api/status?endpoint=api` serves only

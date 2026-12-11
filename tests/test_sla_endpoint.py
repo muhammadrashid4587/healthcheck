@@ -1,4 +1,6 @@
-"""Tests for GET /api/sla: the monthly SLA report over HTTP."""
+"""Tests for GET /api/sla: the monthly SLA report over HTTP,
+including ?endpoint=NAME filtering (0.107.0), mirroring
+GET /api/status."""
 
 import json
 import threading
@@ -91,6 +93,8 @@ class SlaApiTests(unittest.TestCase):
         self.endpoints = [
             {"name": "api", "type": "http", "url": "http://example.com",
              "sla_target": 99.9},
+            {"name": "quiet", "type": "tcp", "host": "127.0.0.1",
+             "port": 5432},
         ]
         self.server = ThreadingHTTPServer(
             ("127.0.0.1", 0), make_handler(self.history, self.endpoints))
@@ -142,6 +146,63 @@ class SlaApiTests(unittest.TestCase):
                 error = json.loads(ctx.exception.read().decode("utf-8"))
                 self.assertIn("error", error)
                 self.assertTrue(error["error"])
+
+    def test_endpoint_filter_serves_only_that_row(self):
+        status, _, body = self._get(
+            "/api/sla?month=2026-11&endpoint=api")
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        # Same shared sla_snapshot over just the named endpoint.
+        self.assertEqual(
+            payload,
+            sla_snapshot(self.history, [self.endpoints[0]],
+                         2026, 11))
+        self.assertEqual(
+            [ep["name"] for ep in payload["endpoints"]], ["api"])
+        self.assertEqual(payload["breaches"], ["api"])
+        self.assertEqual(payload["month"], "2026-11")
+
+    def test_endpoint_filter_scopes_the_breaches_list(self):
+        # quiet has no target and no checks: filtering to it
+        # must not carry api's breach along.
+        _, _, body = self._get("/api/sla?month=2026-11&endpoint=quiet")
+        payload = json.loads(body)
+        self.assertEqual(
+            [ep["name"] for ep in payload["endpoints"]], ["quiet"])
+        self.assertEqual(payload["breaches"], [])
+        # Unfiltered still serves every endpoint and the breach.
+        _, _, body = self._get("/api/sla?month=2026-11")
+        payload = json.loads(body)
+        self.assertEqual(
+            [ep["name"] for ep in payload["endpoints"]],
+            ["api", "quiet"])
+        self.assertEqual(payload["breaches"], ["api"])
+
+    def test_endpoint_filter_without_month_serves_current_month(self):
+        status, _, body = self._get("/api/sla?endpoint=api")
+        now = time.localtime()
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertEqual(
+            payload["month"], f"{now.tm_year:04d}-{now.tm_mon:02d}")
+        self.assertEqual(
+            [ep["name"] for ep in payload["endpoints"]], ["api"])
+
+    def test_unknown_endpoint_is_a_400_with_a_json_error(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._get("/api/sla?month=2026-11&endpoint=nope")
+        self.assertEqual(ctx.exception.code, 400)
+        self.assertIn("application/json",
+                      ctx.exception.headers.get("Content-Type"))
+        payload = json.loads(ctx.exception.read().decode("utf-8"))
+        self.assertEqual(payload, {"error": "unknown endpoint 'nope'"})
+
+    def test_known_endpoint_with_bad_month_is_still_a_400(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._get("/api/sla?month=2026-13&endpoint=api")
+        self.assertEqual(ctx.exception.code, 400)
+        payload = json.loads(ctx.exception.read().decode("utf-8"))
+        self.assertIn("error", payload)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,9 @@ status page use. GET /api/status returns the same data as JSON, for
 scripts and other tools that want to consume the live status without
 scraping the HTML. GET /api/sla returns the monthly SLA report as
 JSON — the same payload as `--sla-report --sla-format json`, for
-the current month unless `?month=YYYY-MM` names another. GET
+the current month unless `?month=YYYY-MM` names another, with
+`?endpoint=NAME` to filter to one endpoint (its breaches list
+then names only the row served). GET
 /api/latency-p95 returns the windowed p95 latency report as JSON —
 the same payload as `--latency-p95-report --latency-p95-format json`,
 with `?endpoint=NAME` to filter to one endpoint and
@@ -2519,6 +2521,37 @@ def make_handler(history, endpoints, status_page_sources=None,
         # caller passes one explicitly — a test, for example.
         started_at = time.time()
     class Handler(BaseHTTPRequestHandler):
+        def _scoped_endpoints(self, query):
+            """The endpoints a `?endpoint=NAME` query scopes to.
+
+            Every endpoint when the parameter is absent, just the
+            named one when it is present — so a scoped payload is
+            built by the same shared snapshot over just that
+            endpoint and its row (and any summary, total, or
+            breaches list) covers only the row served. An unknown
+            name sends a 400 with a JSON error — the path is
+            right, the input is not, and never an empty payload a
+            typo could pass a gate with — and returns None, so
+            the caller just returns. Shared by every `/api/*`
+            report that takes `?endpoint=NAME`, so they can never
+            disagree about the rule.
+            """
+            name = query.get("endpoint", [None])[0]
+            if name is None:
+                return endpoints
+            scoped = [ep for ep in endpoints if ep["name"] == name]
+            if scoped:
+                return scoped
+            error = json.dumps(
+                {"error": f"unknown endpoint {name!r}"}
+            ).encode("utf-8")
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(error)))
+            self.end_headers()
+            self.wfile.write(error)
+            return None
+
         def do_GET(self):
             parsed = urlsplit(self.path)
             if self.path == "/healthz":
@@ -2564,24 +2597,9 @@ def make_handler(history, endpoints, status_page_sources=None,
                 # right, the input is not — the same rule as
                 # GET /api/incidents.
                 query = parse_qs(parsed.query)
-                name = query.get("endpoint", [None])[0]
-                if name is None:
-                    scoped = endpoints
-                else:
-                    scoped = [ep for ep in endpoints
-                              if ep["name"] == name]
-                    if not scoped:
-                        error = json.dumps(
-                            {"error": f"unknown endpoint {name!r}"}
-                        ).encode("utf-8")
-                        self.send_response(400)
-                        self.send_header("Content-Type",
-                                         "application/json")
-                        self.send_header("Content-Length",
-                                         str(len(error)))
-                        self.end_headers()
-                        self.wfile.write(error)
-                        return
+                scoped = self._scoped_endpoints(query)
+                if scoped is None:
+                    return
                 payload = json.dumps(
                     status_snapshot(history, scoped,
                                     status_page_sources=status_page_sources,
@@ -2604,7 +2622,16 @@ def make_handler(history, endpoints, status_page_sources=None,
                 # ?month=YYYY-MM names the month; without it the
                 # current month is served. A bad month is a 400,
                 # not a 404: the path is right, the input is not.
+                # ?endpoint=NAME filters to one endpoint, via the
+                # shared `_scoped_endpoints` every other /api/*
+                # report uses (an unknown name is the same 400);
+                # the shared `sla_snapshot` then builds over just
+                # that endpoint, so the breaches list names only
+                # the row served.
                 query = parse_qs(parsed.query)
+                scoped = self._scoped_endpoints(query)
+                if scoped is None:
+                    return
                 month_param = query.get("month", [None])[0]
                 if month_param is None:
                     now = time.localtime()
@@ -2624,7 +2651,7 @@ def make_handler(history, endpoints, status_page_sources=None,
                         self.wfile.write(error)
                         return
                 payload = json.dumps(
-                    sla_snapshot(history, endpoints, year, month)
+                    sla_snapshot(history, scoped, year, month)
                 ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -2646,24 +2673,9 @@ def make_handler(history, endpoints, status_page_sources=None,
                 # window is a 400 the same way,
                 # like ?limit=N on GET /api/incidents.
                 query = parse_qs(parsed.query)
-                name = query.get("endpoint", [None])[0]
-                if name is None:
-                    scoped = endpoints
-                else:
-                    scoped = [ep for ep in endpoints
-                              if ep["name"] == name]
-                    if not scoped:
-                        error = json.dumps(
-                            {"error": f"unknown endpoint {name!r}"}
-                        ).encode("utf-8")
-                        self.send_response(400)
-                        self.send_header("Content-Type",
-                                         "application/json")
-                        self.send_header("Content-Length",
-                                         str(len(error)))
-                        self.end_headers()
-                        self.wfile.write(error)
-                        return
+                scoped = self._scoped_endpoints(query)
+                if scoped is None:
+                    return
                 window_param = query.get("window_hours", [None])[0]
                 if window_param is None:
                     window_hours = _resolve_p95_window(
@@ -2726,24 +2738,9 @@ def make_handler(history, endpoints, status_page_sources=None,
                 # per-endpoint override too; a bad window is a 400
                 # the same way.
                 query = parse_qs(parsed.query)
-                name = query.get("endpoint", [None])[0]
-                if name is None:
-                    scoped = endpoints
-                else:
-                    scoped = [ep for ep in endpoints
-                              if ep["name"] == name]
-                    if not scoped:
-                        error = json.dumps(
-                            {"error": f"unknown endpoint {name!r}"}
-                        ).encode("utf-8")
-                        self.send_response(400)
-                        self.send_header("Content-Type",
-                                         "application/json")
-                        self.send_header("Content-Length",
-                                         str(len(error)))
-                        self.end_headers()
-                        self.wfile.write(error)
-                        return
+                scoped = self._scoped_endpoints(query)
+                if scoped is None:
+                    return
                 window_param = query.get("window_hours", [None])[0]
                 if window_param is None:
                     window_hours = _resolve_p95_window(
@@ -2799,24 +2796,9 @@ def make_handler(history, endpoints, status_page_sources=None,
                 # and GET /api/cert-expiry); the snapshot then
                 # covers only the row served.
                 query = parse_qs(parsed.query)
-                name = query.get("endpoint", [None])[0]
-                if name is None:
-                    scoped = endpoints
-                else:
-                    scoped = [ep for ep in endpoints
-                              if ep["name"] == name]
-                    if not scoped:
-                        error = json.dumps(
-                            {"error": f"unknown endpoint {name!r}"}
-                        ).encode("utf-8")
-                        self.send_response(400)
-                        self.send_header("Content-Type",
-                                         "application/json")
-                        self.send_header("Content-Length",
-                                         str(len(error)))
-                        self.end_headers()
-                        self.wfile.write(error)
-                        return
+                scoped = self._scoped_endpoints(query)
+                if scoped is None:
+                    return
                 payload = json.dumps(
                     uptime_report_payload(
                         uptime_snapshot(history, scoped))
@@ -2840,24 +2822,9 @@ def make_handler(history, endpoints, status_page_sources=None,
                 # GET /api/incidents); the totals then sum only
                 # the rows actually served.
                 query = parse_qs(parsed.query)
-                name = query.get("endpoint", [None])[0]
-                if name is None:
-                    scoped = endpoints
-                else:
-                    scoped = [ep for ep in endpoints
-                              if ep["name"] == name]
-                    if not scoped:
-                        error = json.dumps(
-                            {"error": f"unknown endpoint {name!r}"}
-                        ).encode("utf-8")
-                        self.send_response(400)
-                        self.send_header("Content-Type",
-                                         "application/json")
-                        self.send_header("Content-Length",
-                                         str(len(error)))
-                        self.end_headers()
-                        self.wfile.write(error)
-                        return
+                scoped = self._scoped_endpoints(query)
+                if scoped is None:
+                    return
                 payload = json.dumps(
                     downtime_report_payload(
                         downtime_snapshot(history, scoped))
@@ -2881,24 +2848,9 @@ def make_handler(history, endpoints, status_page_sources=None,
                 # No window: a cert expiry is the last recorded
                 # check per endpoint, never a live probe.
                 query = parse_qs(parsed.query)
-                name = query.get("endpoint", [None])[0]
-                if name is None:
-                    scoped = endpoints
-                else:
-                    scoped = [ep for ep in endpoints
-                              if ep["name"] == name]
-                    if not scoped:
-                        error = json.dumps(
-                            {"error": f"unknown endpoint {name!r}"}
-                        ).encode("utf-8")
-                        self.send_response(400)
-                        self.send_header("Content-Type",
-                                         "application/json")
-                        self.send_header("Content-Length",
-                                         str(len(error)))
-                        self.end_headers()
-                        self.wfile.write(error)
-                        return
+                scoped = self._scoped_endpoints(query)
+                if scoped is None:
+                    return
                 payload = json.dumps(
                     cert_expiry_report_payload(
                         cert_expiry_snapshot(history, scoped))
