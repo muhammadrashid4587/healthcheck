@@ -231,15 +231,103 @@ class ReadyzFlagTests(unittest.TestCase):
             code, _ = _run(["--config", cfg_path, "--readyz"])
             self.assertEqual(code, 0)
 
-    def test_readyz_with_endpoint_is_a_usage_error(self):
-        # --readyz covers every configured endpoint, like the
-        # live endpoint — --endpoint does not scope it, so the
-        # combination is rejected the same way as for the other
-        # reports that do not take it.
+    def test_readyz_endpoint_scopes_to_one_endpoint(self):
+        # Only web has checked: the unscoped probe is not ready
+        # (db pending), but scoped to web it is ready, and the
+        # payload counts only the endpoint named.
+        with tempfile.TemporaryDirectory() as d:
+            hist_path = os.path.join(d, "history.json")
+            now = time.time()
+            self._write_history(hist_path, [("web", True, now - 5)])
+            cfg_path = self._write_config(d, hist_path)
+            code, out = _run(["--config", cfg_path, "--readyz",
+                              "--endpoint", "web"])
+            self.assertEqual(code, 0)
+            payload = json.loads(out)
+            self.assertEqual(payload["status"], "ready")
+            self.assertEqual(payload["endpoints"], 1)
+            self.assertEqual(payload["checked_endpoints"], 1)
+            self.assertEqual(payload["pending_endpoints"], [])
+            self.assertIsNone(payload["reason"])
+
+    def test_readyz_endpoint_pending_exits_1(self):
+        # Scoped to the endpoint that has not checked, the
+        # probe is not ready even though the other endpoint
+        # has — the exit code judges only the endpoint named.
+        with tempfile.TemporaryDirectory() as d:
+            hist_path = os.path.join(d, "history.json")
+            now = time.time()
+            self._write_history(hist_path, [("web", True, now - 5)])
+            cfg_path = self._write_config(d, hist_path)
+            code, out = _run(["--config", cfg_path, "--readyz",
+                              "--endpoint", "db"])
+            self.assertEqual(code, 1)
+            payload = json.loads(out)
+            self.assertEqual(payload["status"], "not_ready")
+            self.assertEqual(payload["endpoints"], 1)
+            self.assertEqual(payload["checked_endpoints"], 0)
+            self.assertEqual(payload["pending_endpoints"], ["db"])
+
+    def test_readyz_endpoint_staleness_judges_only_that_endpoint(self):
+        # web checked long ago, db just now: scoped to web the
+        # newest check is web's stale one, so the probe is not
+        # ready — db's fresh check does not mask it. Scoped to
+        # db the same history is ready.
+        with tempfile.TemporaryDirectory() as d:
+            hist_path = os.path.join(d, "history.json")
+            now = time.time()
+            self._write_history(hist_path, [
+                ("web", True, now - 1000), ("db", True, now - 5)])
+            cfg_path = self._write_config(d, hist_path)
+            code, out = _run(["--config", cfg_path, "--readyz",
+                              "--endpoint", "web"])
+            self.assertEqual(code, 1)
+            payload = json.loads(out)
+            self.assertEqual(payload["status"], "not_ready")
+            self.assertTrue(payload["reason"].startswith(
+                "checks are stale"))
+            self.assertAlmostEqual(payload["last_check_at"],
+                                   now - 1000, delta=1)
+            code, out = _run(["--config", cfg_path, "--readyz",
+                              "--endpoint", "db"])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["status"], "ready")
+
+    def test_readyz_endpoint_threshold_uses_scoped_interval(self):
+        # web checks every 600s, db on the global 30s: scoped
+        # to db the staleness window is three times db's
+        # interval (90s), not three times the estate's longest.
+        with tempfile.TemporaryDirectory() as d:
+            hist_path = os.path.join(d, "history.json")
+            now = time.time()
+            self._write_history(hist_path, [
+                ("web", True, now - 5), ("db", True, now - 5)])
+            cfg = {"interval_seconds": 30,
+                   "history_file": hist_path,
+                   "endpoints": [dict(WEB, check_interval_s=600),
+                                 DB]}
+            cfg_path = os.path.join(d, "config.json")
+            with open(cfg_path, "w", encoding="utf-8") as fh:
+                json.dump(cfg, fh)
+            code, out = _run(["--config", cfg_path, "--readyz",
+                              "--endpoint", "db"])
+            self.assertEqual(code, 0)
+            payload = json.loads(out)
+            self.assertEqual(
+                payload["staleness_threshold_seconds"], 90)
+            code, out = _run(["--config", cfg_path, "--readyz"])
+            self.assertEqual(code, 0)
+            payload = json.loads(out)
+            self.assertEqual(
+                payload["staleness_threshold_seconds"], 1800)
+
+    def test_readyz_unknown_endpoint_is_a_usage_error(self):
+        # An unknown name is exit 2, like the reports — never a
+        # payload for nothing that a typo could pass a gate with.
         with tempfile.TemporaryDirectory() as d:
             cfg_path = self._write_config(d)
             code, _ = _run(["--config", cfg_path, "--readyz",
-                            "--endpoint", "web"])
+                            "--endpoint", "nope"])
             self.assertEqual(code, 2)
 
     def test_readyz_agrees_with_the_live_endpoint(self):

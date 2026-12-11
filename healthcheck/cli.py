@@ -2155,7 +2155,9 @@ def main(argv=None):
                              "monitor is ready, 1 when it is not — no "
                              "monitor starts, so a deploy script or CI "
                              "can probe readiness without scraping the "
-                             "dashboard")
+                             "dashboard; --endpoint NAME scopes it to "
+                             "one endpoint, and the exit code then "
+                             "judges only that endpoint")
     parser.add_argument("--status", action="store_true",
                         help="print the full status payload (the same "
                              "JSON GET /api/status serves — "
@@ -2314,7 +2316,7 @@ def main(argv=None):
                         help="write the --incidents output to PATH "
                              "instead of printing it")
     parser.add_argument("--endpoint", default=None, metavar="NAME",
-                        help="with --status, --incidents, "
+                        help="with --readyz, --status, --incidents, "
                              "--sla-report, --sla-alert, "
                              "--latency-p95-alert, "
                              "--latency-p99-alert, "
@@ -2484,7 +2486,8 @@ def main(argv=None):
             and not args.incidents:
         parser.error("--incidents-format, --incidents-out "
                      "and --limit need --incidents")
-    if args.endpoint is not None and not (args.status
+    if args.endpoint is not None and not (args.readyz
+                                          or args.status
                                           or args.incidents
                                           or args.sla_report
                                           or args.sla_alert
@@ -2496,7 +2499,8 @@ def main(argv=None):
                                           or args.cert_expiry_report
                                           or args.latency_p95_report
                                           or args.latency_p99_report):
-        parser.error("--endpoint needs --status, --incidents, "
+        parser.error("--endpoint needs --readyz, --status, "
+                     "--incidents, "
                      "--sla-report, --sla-alert, "
                      "--latency-p95-alert, --latency-p99-alert, "
                      "--cert-expiry-alert, --uptime-report, "
@@ -2982,8 +2986,26 @@ def main(argv=None):
         # carries no start time of its own. Exit 0 when ready,
         # 1 when not, so a deploy script or CI can probe
         # readiness from the exit code as well as the JSON.
+        endpoints = cfg.get("endpoints", [])
+        if args.endpoint is not None:
+            scoped = [ep for ep in endpoints
+                      if ep["name"] == args.endpoint]
+            if not scoped:
+                # An unknown --endpoint: an error, not a payload
+                # for nothing — same rule as --status, so a typo
+                # cannot pass a readiness gate silently.
+                parser.error(f"unknown endpoint: {args.endpoint}")
+            endpoints = scoped
+        # The payload covers only the scoped endpoints, built by
+        # the shared `readyz_payload_from_history` — so the
+        # pending list, the newest check, the staleness window
+        # (three times the scoped endpoint's own interval, not
+        # the estate's longest), and the exit code below all
+        # judge only the endpoint named. `started_at` stays the
+        # earliest recorded check overall, the monitor-start
+        # lower bound the unscoped flag reports.
         payload = readyz_payload_from_history(
-            history, cfg.get("endpoints", []),
+            history, endpoints,
             interval_seconds=cfg.get("interval_seconds", 30))
         print(json.dumps(payload, indent=2))
         return 0 if payload["status"] == "ready" else 1

@@ -392,7 +392,13 @@ endpoint, and serves a small status dashboard over `http.server`.
   payload from the persisted history and exits 0 when the
   monitor is ready, 1 when it is not, so a deploy script or CI
   can probe readiness without starting the monitor or scraping
-  the dashboard.
+  the dashboard. `--endpoint NAME` scopes the probe the way it
+  scopes the reports: only that endpoint is judged — its
+  pending state, its newest check, and a staleness window of
+  three times its own check interval rather than the estate's
+  longest — the exit code judges only it, and an unknown name
+  is a usage error (exit 2) rather than a payload for nothing
+  a typo could pass a gate with.
 - A one-shot status flag: `--status` prints the same JSON payload
   `GET /api/status` serves — `generated_at` and the per-endpoint
   status, uptime, latency, and incidents — from the persisted
@@ -635,6 +641,7 @@ print the full status payload `GET /api/status` serves
 ```sh
 python3 -m healthcheck.cli --config config.json --healthz
 python3 -m healthcheck.cli --config config.json --readyz
+python3 -m healthcheck.cli --config config.json --readyz --endpoint api
 python3 -m healthcheck.cli --config config.json --status
 python3 -m healthcheck.cli --config config.json --status --endpoint api
 ```
@@ -2529,8 +2536,37 @@ make test   # python3 -m unittest discover -s tests -v
   only the named endpoint is evaluated, so a cron job can page
   for one service without alerting on the rest of the estate;
   an unknown name is a usage error (exit 2) — done in 0.112.0.
+- [x] `--endpoint NAME` scoping for `--readyz`: only the named
+  endpoint is judged — pending state, newest check, and a
+  staleness window from its own interval — and the exit code
+  judges only it, the probe twin of the report scoping; an
+  unknown name is a usage error (exit 2) — done in 0.113.0.
 
 ## Changelog
+
+- **0.113.0** — `--endpoint NAME` scoping for `--readyz`:
+  `--readyz --endpoint api` judges only that endpoint's
+  readiness, the probe twin of the `--status` scoping
+  (0.105.0), so a deploy script can gate on one service being
+  checked and fresh without another endpoint's pending first
+  check — or its stale loop — failing the gate. The scoped
+  endpoint is the same filter the one-shot reports apply,
+  handed to the shared `readyz_payload_from_history`, so the
+  payload shape is unchanged and `endpoints` /
+  `checked_endpoints` count only the endpoint named; the
+  pending list, `last_check_at`, and the staleness window all
+  judge it alone — the window is three times its own check
+  interval (its `check_interval_s`, else the global), not
+  three times the estate's longest, and another endpoint's
+  fresh check cannot mask its staleness. `started_at` stays
+  the earliest recorded check overall, the monitor-start
+  lower bound the unscoped flag reports. An unknown name is a
+  usage error (exit 2), like the reports, never a payload for
+  nothing a typo could pass a gate with. Honest limits: one
+  endpoint at a time, no comma list, and this scopes the
+  one-shot flag only — `GET /readyz` still judges every
+  configured endpoint. Next: `?endpoint=NAME` filtering for
+  `GET /readyz`, the live twin of this scoping.
 
 - **0.112.0** — `--endpoint NAME` scoping for
   `--cert-expiry-alert`: `--cert-expiry-alert --endpoint api`
