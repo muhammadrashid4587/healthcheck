@@ -2282,6 +2282,52 @@ def healthz_payload(started_at, endpoints, now=None):
     }
 
 
+def _earliest_recorded_check(history):
+    """Epoch second of the earliest recorded check, or None.
+
+    Shared by the one-shot ``--healthz`` and ``--readyz`` payloads:
+    the persisted history carries no monitor start time, so both
+    take the earliest recorded check as the start — a lower bound
+    on when the monitor actually started, since the bounded
+    history can truncate an older past.
+    """
+    earliest = None
+    for name in history.names():
+        for entry in history.recent(name, history.maxlen):
+            checked_at = entry.get("checked_at")
+            if checked_at is None:
+                continue
+            if earliest is None or checked_at < earliest:
+                earliest = checked_at
+    return earliest
+
+
+def healthz_payload_from_history(history, endpoints, now=None):
+    """One-shot liveness payload from persisted history.
+
+    The same payload `GET /healthz` serves, built from a history
+    file instead of a live monitor — for the ``--healthz`` flag, so
+    a deploy script or CI can print the liveness payload (status,
+    version, endpoint count) without starting the monitor or
+    scraping the dashboard. The persisted history carries no start
+    time, so `started_at` is the earliest recorded check (a lower
+    bound on when the monitor actually started; see
+    `_earliest_recorded_check`), and `uptime_seconds` is measured
+    from there. With no recorded checks at all, `started_at` is
+    `now` and the uptime is 0. Like the live endpoint, the status
+    is "ok" whatever the monitored endpoints' state — even a DOWN
+    or stale history is still "ok", because liveness is about the
+    monitor, not the endpoints or how recently they were checked
+    (that is `--readyz`'s question). Everything comes from the
+    shared `healthz_payload` the route serves, so the flag and the
+    endpoint can never disagree about the same history.
+    """
+    ref = now if now is not None else time.time()
+    earliest = _earliest_recorded_check(history)
+    started_at = earliest if earliest is not None else ref
+    return healthz_payload(started_at, endpoints, now=ref)
+
+
 def _resolve_interval_seconds(value):
     """The global check interval in seconds.
 
@@ -2426,14 +2472,7 @@ def readyz_payload_from_history(history, endpoints, interval_seconds=30,
     disagree about the same history.
     """
     ref = now if now is not None else time.time()
-    earliest = None
-    for name in history.names():
-        for entry in history.recent(name, history.maxlen):
-            checked_at = entry.get("checked_at")
-            if checked_at is None:
-                continue
-            if earliest is None or checked_at < earliest:
-                earliest = checked_at
+    earliest = _earliest_recorded_check(history)
     started_at = earliest if earliest is not None else ref
     return readyz_payload(started_at, endpoints, history, now=ref,
                           interval_seconds=interval_seconds)

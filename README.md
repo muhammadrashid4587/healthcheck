@@ -361,7 +361,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   monitored endpoints' state, so a supervisor, a load balancer,
   or a second healthcheck instance can probe the monitor itself
   (who watches the watchman) without parsing the dashboard or
-  tripping over an endpoint that happens to be DOWN.
+  tripping over an endpoint that happens to be DOWN. `--healthz`
+  prints the same payload from the config and the persisted
+  history and exits 0 when the status is ok, 1 when it is not,
+  so a deploy script or CI can ask for the liveness payload
+  without starting the monitor or scraping the dashboard.
 - A readiness endpoint: `GET /readyz` on the dashboard server
   answers 200 once the checker loop has completed at least one
   check cycle since the monitor started — every configured
@@ -561,10 +565,12 @@ python3 -m healthcheck.cli --config config.json --check
 python3 -m healthcheck.cli --config config.json --check api
 ```
 
-Probe readiness from the persisted history, without starting the
-monitor (exit 0 when ready, 1 when not):
+Probe liveness and readiness from the persisted history, without
+starting the monitor (`--healthz` exits 0 when the status is ok,
+1 when it is not; `--readyz` exits 0 when ready, 1 when not):
 
 ```sh
+python3 -m healthcheck.cli --config config.json --healthz
 python3 -m healthcheck.cli --config config.json --readyz
 ```
 
@@ -2409,8 +2415,46 @@ make test   # python3 -m unittest discover -s tests -v
   monitor is ready, 1 when it is not, so a deploy script or CI
   can probe readiness without starting the monitor or scraping
   the dashboard — done in 0.102.0.
+- [x] One-shot liveness check: `--healthz` prints the same
+  liveness payload `GET /healthz` serves and exits 0 when the
+  status is ok, 1 when it is not, so a deploy script or CI can
+  ask for the liveness payload without starting the monitor or
+  scraping the dashboard — done in 0.103.0.
 
 ## Changelog
+
+- **0.103.0** — One-shot liveness check: `--healthz` prints the
+  same JSON payload `GET /healthz` serves — `status`, the running
+  `version`, `started_at`, `uptime_seconds`, and the number of
+  `endpoints` watched — from the config and the persisted
+  history (needs `history_file` in the config, or
+  `--history-file`, for a measured uptime), and exits 0 when the
+  status is ok, 1 when it is not, following the
+  `--check`/`--readyz` convention, so a deploy script or CI can
+  probe liveness from the exit code as well as the JSON, without
+  starting the monitor or scraping the dashboard. Like the live
+  endpoint, the status is ok whatever the monitored endpoints'
+  state — a DOWN endpoint, and even a stale history, still
+  reports ok, because staleness is readiness's question
+  (`--readyz`), not liveness's. The payload comes from the
+  shared `healthz_payload` the route serves (via
+  `healthz_payload_from_history`, the twin of
+  `readyz_payload_from_history`), so the flag and the endpoint
+  can never disagree about the same history. Honest limits: the
+  persisted history carries no start time, so `started_at` is
+  the earliest recorded check — a lower bound on when the
+  monitor actually started, not the true start (the bounded
+  history can truncate an older past), and with no history file
+  configured there is nothing to measure from, so `started_at`
+  is now and the uptime is 0; and a one-shot flag cannot prove a
+  separate monitor process is alive right now — it proves the
+  config loads and the installed code runs, and reports the
+  payload that process would serve, so use `GET /healthz` (or
+  `--readyz`'s staleness window) to judge a running monitor.
+  The roadmap is exhausted again; the natural next item is a
+  one-shot `--status` flag, the same payload `GET /api/status`
+  serves, so a script can read the full status without scraping
+  the dashboard. Next: one-shot `--status` flag.
 
 - **0.102.0** — One-shot readiness check: `--readyz` prints the
   same JSON payload `GET /readyz` serves — `status`, the running

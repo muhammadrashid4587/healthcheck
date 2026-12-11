@@ -41,6 +41,7 @@ from .maintenance import (active_window, summarize_window,
                           validate_maintenance_windows)
 from .remote import fetch_remote_status
 from .server import (cert_expiry_snapshot, downtime_snapshot,
+                     healthz_payload_from_history,
                      latency_p95_snapshot,
                      latency_p99_snapshot,
                      readyz_payload_from_history,
@@ -2132,6 +2133,16 @@ def main(argv=None):
                              "no config file is read, so a deploy script "
                              "can ask the installed healthcheck what "
                              "version it is")
+    parser.add_argument("--healthz", action="store_true",
+                        help="print the liveness payload (the same JSON "
+                             "GET /healthz serves — status, version, "
+                             "started_at, uptime_seconds, endpoints) "
+                             "from the config and the persisted "
+                             "history and exit 0 when the status is "
+                             "ok, 1 when it is not — no monitor "
+                             "starts, so a deploy script or CI can "
+                             "ask for the liveness payload without "
+                             "scraping the dashboard")
     parser.add_argument("--readyz", action="store_true",
                         help="print the readiness payload (the same JSON "
                              "GET /readyz serves — status, version, "
@@ -2838,6 +2849,23 @@ def main(argv=None):
         else:
             print("No certificates expiring soon to alert on.")
         return 0
+    if args.healthz:
+        path = history_path(cfg, args)
+        history = load_history(path, maxlen=cfg.get("history", 100))
+        # The same payload GET /healthz serves, built from the
+        # config and the persisted history instead of a live
+        # monitor — the start time is the earliest recorded check
+        # (see healthz_payload_from_history), since the history
+        # file carries no start time of its own. Exit 0 when the
+        # status is ok, 1 when it is not, following the
+        # --check/--readyz convention, so a deploy script or CI
+        # can probe liveness from the exit code as well as the
+        # JSON. Like the live endpoint, the status is ok whatever
+        # the monitored endpoints' state.
+        payload = healthz_payload_from_history(
+            history, cfg.get("endpoints", []))
+        print(json.dumps(payload, indent=2))
+        return 0 if payload["status"] == "ok" else 1
     if args.readyz:
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
