@@ -2533,8 +2533,8 @@ def make_handler(history, endpoints, status_page_sources=None,
             right, the input is not, and never an empty payload a
             typo could pass a gate with — and returns None, so
             the caller just returns. Shared by every `/api/*`
-            report that takes `?endpoint=NAME`, so they can never
-            disagree about the rule.
+            report and `GET /readyz` that takes `?endpoint=NAME`,
+            so they can never disagree about the rule.
             """
             name = query.get("endpoint", [None])[0]
             if name is None:
@@ -2564,7 +2564,7 @@ def make_handler(history, endpoints, status_page_sources=None,
                 self.end_headers()
                 self.wfile.write(payload)
                 return
-            if self.path == "/readyz":
+            if parsed.path == "/readyz":
                 # 200 when the checker loop has completed at
                 # least one cycle since the monitor started and
                 # checks are still completing — a loop that wedges
@@ -2574,8 +2574,24 @@ def make_handler(history, endpoints, status_page_sources=None,
                 # balancer or supervisor must not send traffic to
                 # (or trust) a monitor that has not checked
                 # anything yet, or has stopped checking.
+                # ?endpoint=NAME judges only that endpoint — its
+                # pending state, its newest check, and a staleness
+                # window of three times its own check interval —
+                # the live twin of `--readyz --endpoint NAME`,
+                # built by the same shared `readyz_payload` over
+                # just the named endpoint (via the shared
+                # `_scoped_endpoints`), so another endpoint's
+                # pending first check or fresh check can neither
+                # fail nor mask the scoped gate. An unknown name
+                # is a 400, not a 404 and never a payload for
+                # nothing a typo could pass a gate with — the
+                # same rule as the `/api/*` reports.
+                scoped = self._scoped_endpoints(
+                    parse_qs(parsed.query))
+                if scoped is None:
+                    return
                 payload = readyz_payload(
-                    started_at, endpoints, history,
+                    started_at, scoped, history,
                     interval_seconds=interval_seconds)
                 body = json.dumps(payload).encode("utf-8")
                 self.send_response(

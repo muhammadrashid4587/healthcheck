@@ -398,7 +398,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   three times its own check interval rather than the estate's
   longest — the exit code judges only it, and an unknown name
   is a usage error (exit 2) rather than a payload for nothing
-  a typo could pass a gate with.
+  a typo could pass a gate with. `GET /readyz?endpoint=NAME`
+  is the live twin: only that endpoint is judged the same way
+  (pending state, newest check, three times its own interval),
+  the status code judges only it, and an unknown name is a 400
+  with a JSON error, like the `/api/*` reports.
 - A one-shot status flag: `--status` prints the same JSON payload
   `GET /api/status` serves — `generated_at` and the per-endpoint
   status, uptime, latency, and incidents — from the persisted
@@ -2541,8 +2545,40 @@ make test   # python3 -m unittest discover -s tests -v
   staleness window from its own interval — and the exit code
   judges only it, the probe twin of the report scoping; an
   unknown name is a usage error (exit 2) — done in 0.113.0.
+- [x] `?endpoint=NAME` filtering for `GET /readyz`: only the
+  named endpoint is judged and the status code judges only it,
+  the live twin of `--readyz --endpoint NAME`; an unknown name
+  is a 400 with a JSON error, like the `/api/*` reports — done
+  in 0.114.0.
 
 ## Changelog
+
+- **0.114.0** — `?endpoint=NAME` filtering for `GET /readyz`:
+  `GET /readyz?endpoint=api` judges only that endpoint's
+  readiness, the live twin of the `--readyz --endpoint NAME`
+  scoping (0.113.0), so a load balancer or supervisor can gate
+  on one service being checked and fresh without another
+  endpoint's pending first check — or its stale loop — failing
+  the gate, and another endpoint's fresh check cannot mask the
+  named one's staleness. The scoped endpoint comes from the
+  shared `_scoped_endpoints` the `/api/*` reports use, handed
+  to the shared `readyz_payload`, so the payload shape is
+  unchanged and `endpoints` / `checked_endpoints` count only
+  the endpoint named; the pending list, `last_check_at`, and
+  the staleness window all judge it alone — the window is
+  three times its own check interval (its `check_interval_s`,
+  else the global), not three times the estate's longest. An
+  unknown name is a 400 with a JSON error, like the other
+  scoped endpoints, never a payload for nothing a typo could
+  pass a gate with. Honest limits: one endpoint at a time, no
+  comma list, and a blank `?endpoint=` is treated as absent
+  (the same `parse_qs` rule as the `/api/*` reports), so it
+  judges every endpoint. The roadmap is exhausted again; every
+  one-shot flag and every scoped live endpoint now takes an
+  endpoint name. Next: `?endpoint=NAME` filtering for
+  `GET /healthz` is deliberately not it — liveness is about
+  the monitor, not an endpoint — so propose the next real
+  thing from the project's purpose.
 
 - **0.113.0** — `--endpoint NAME` scoping for `--readyz`:
   `--readyz --endpoint api` judges only that endpoint's

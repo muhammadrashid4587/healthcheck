@@ -313,6 +313,117 @@ class ReadyzEndpointTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_readyz_endpoint_scopes_to_one_endpoint(self):
+        # ?endpoint=NAME judges only that endpoint, the live
+        # twin of --readyz --endpoint NAME: web has checked, db
+        # is still pending, so the unscoped probe is 503 while
+        # the web-scoped one is 200 and counts only web.
+        self.history.record(_result("web", True, time.time()))
+        status, _, body = self._get("/readyz")
+        self.assertEqual(status, 503)
+        status, content_type, body = self._get(
+            "/readyz?endpoint=web")
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", content_type)
+        payload = json.loads(body)
+        self.assertEqual(payload["status"], "ready")
+        self.assertEqual(payload["endpoints"], 1)
+        self.assertEqual(payload["checked_endpoints"], 1)
+        self.assertEqual(payload["pending_endpoints"], [])
+        self.assertIsNone(payload["reason"])
+        # And the pending endpoint alone is still 503, naming
+        # only itself.
+        status, _, body = self._get("/readyz?endpoint=db")
+        self.assertEqual(status, 503)
+        payload = json.loads(body)
+        self.assertEqual(payload["status"], "not_ready")
+        self.assertEqual(payload["endpoints"], 1)
+        self.assertEqual(payload["checked_endpoints"], 0)
+        self.assertEqual(payload["pending_endpoints"], ["db"])
+        self.assertEqual(payload["reason"],
+                         "no checks recorded yet")
+
+    def test_readyz_endpoint_staleness_judges_only_that_endpoint(self):
+        # Another endpoint's fresh check cannot mask the scoped
+        # endpoint's staleness: db just checked, so the unscoped
+        # probe is ready, but web's newest check is 1000s old.
+        now = time.time()
+        self.history.record(_result("web", True, now - 1000))
+        self.history.record(_result("db", True, now))
+        status, _, body = self._get("/readyz")
+        self.assertEqual(status, 200)
+        status, _, body = self._get("/readyz?endpoint=web")
+        self.assertEqual(status, 503)
+        payload = json.loads(body)
+        self.assertEqual(payload["status"], "not_ready")
+        self.assertTrue(payload["reason"].startswith(
+            "checks are stale"))
+        self.assertAlmostEqual(payload["staleness_seconds"], 1000,
+                               delta=5)
+        self.assertEqual(payload["staleness_threshold_seconds"], 90)
+        status, _, _ = self._get("/readyz?endpoint=db")
+        self.assertEqual(status, 200)
+
+    def test_readyz_endpoint_threshold_uses_scoped_interval(self):
+        # The scoped staleness window is three times the named
+        # endpoint's own interval, not the estate's longest:
+        # web checks every 10s, db every 600s, both last checked
+        # 100s ago — unscoped ready (threshold 1800s), web-scoped
+        # stale (threshold 30s), db-scoped ready.
+        endpoints = [dict(WEB, check_interval_s=10),
+                     dict(DB, check_interval_s=600)]
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            make_handler(self.history, endpoints,
+                         started_at=STARTED))
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever,
+                         daemon=True).start()
+        try:
+            old = time.time() - 100
+            self.history.record(_result("web", True, old))
+            self.history.record(_result("db", True, old))
+
+            def get(path):
+                try:
+                    with urllib.request.urlopen(
+                            f"http://127.0.0.1:{port}{path}") as resp:
+                        return resp.status, json.loads(
+                            resp.read().decode("utf-8"))
+                except urllib.error.HTTPError as exc:
+                    return exc.code, json.loads(
+                        exc.read().decode("utf-8"))
+
+            status, payload = get("/readyz")
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                payload["staleness_threshold_seconds"], 1800)
+            status, payload = get("/readyz?endpoint=web")
+            self.assertEqual(status, 503)
+            self.assertEqual(
+                payload["staleness_threshold_seconds"], 30)
+            status, payload = get("/readyz?endpoint=db")
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                payload["staleness_threshold_seconds"], 1800)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_readyz_unknown_endpoint_is_400(self):
+        # An unknown name is a 400 with a JSON error, like the
+        # /api/* reports — never a payload for nothing a typo
+        # could pass a gate with, even when the monitor is ready.
+        now = time.time()
+        self.history.record(_result("web", True, now))
+        self.history.record(_result("db", True, now))
+        status, content_type, body = self._get(
+            "/readyz?endpoint=nope")
+        self.assertEqual(status, 400)
+        self.assertIn("application/json", content_type)
+        self.assertEqual(json.loads(body),
+                         {"error": "unknown endpoint 'nope'"})
+
     def test_readyz_is_503_with_no_endpoints_configured(self):
         server = ThreadingHTTPServer(
             ("127.0.0.1", 0),
