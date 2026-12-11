@@ -459,7 +459,13 @@ endpoint, and serves a small status dashboard over `http.server`.
   same data as JSON (status, uptime all-time / 24h / 7d, latency,
   last check, recent incidents and their duration histogram,
   dependency, maintenance windows per endpoint), so scripts and other tools can consume the live status
-  without scraping the HTML. `GET /api/incidents` returns just the
+  without scraping the HTML. `?endpoint=NAME` filters it to one
+  endpoint — the same row the unfiltered payload (and
+  `--status --endpoint NAME`) carries, from the shared
+  `status_snapshot` over just that endpoint, with the status page
+  sources still listed — and an unknown name is a 400 with a
+  JSON error, like `GET /api/incidents`, never an empty payload
+  a typo could pass a gate with. `GET /api/incidents` returns just the
   recent incidents per endpoint (newest first, at most 5, an ongoing
   incident's duration running to now), each endpoint's row also
   carrying its per-incident duration histogram over those same
@@ -2463,8 +2469,35 @@ make test   # python3 -m unittest discover -s tests -v
   endpoint's row is printed and the exit code judges only that
   endpoint, the way the reports already scope; an unknown name
   is a usage error (exit 2) — done in 0.105.0.
+- [x] `?endpoint=NAME` filtering for `GET /api/status`: only
+  that endpoint's row is served, the live twin of
+  `--status --endpoint NAME`; an unknown name is a 400 with a
+  JSON error, like the other `/api/*` reports — done in
+  0.106.0.
 
 ## Changelog
+
+- **0.106.0** — `?endpoint=NAME` filtering for
+  `GET /api/status`: `GET /api/status?endpoint=api` serves only
+  that endpoint's row of the same JSON payload, so a script
+  polling the live endpoint can ask for one service the way
+  `--status --endpoint api` (0.105.0) already could, without
+  parsing (or being failed by) the rest of the estate. The
+  scoped payload is built by the shared `status_snapshot` over
+  just the named endpoint, so the row is the same row the
+  unfiltered payload serves — status page sources, the p95
+  window, and the live alert records still pass through — and
+  an unknown name is a 400 with a JSON error, like
+  `GET /api/incidents` and the other `/api/*` reports, never
+  an empty payload a typo could pass a gate with. Honest
+  limits: this scopes the rows served, not the work done —
+  history is still read whole — and it is one endpoint at a
+  time, no comma list. The roadmap is exhausted again; the
+  natural next item is `?endpoint=NAME` filtering for
+  `GET /api/sla`, the one report endpoint that still serves
+  every endpoint (its breaches list would then name only the
+  row served), so the live API scopes uniformly. Next:
+  `?endpoint=` for `GET /api/sla`.
 
 - **0.105.0** — `--endpoint NAME` scoping for the one-shot
   `--status` flag: `--status --endpoint api` prints only that

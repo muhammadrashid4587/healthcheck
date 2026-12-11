@@ -2520,6 +2520,7 @@ def make_handler(history, endpoints, status_page_sources=None,
         started_at = time.time()
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            parsed = urlsplit(self.path)
             if self.path == "/healthz":
                 payload = json.dumps(
                     healthz_payload(started_at, endpoints)
@@ -2551,9 +2552,38 @@ def make_handler(history, endpoints, status_page_sources=None,
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            if self.path == "/api/status":
+            if parsed.path == "/api/status":
+                # ?endpoint=NAME filters to one endpoint — the
+                # live twin of `--status --endpoint NAME`, built
+                # by the same shared `status_snapshot` over just
+                # the named endpoint, so the row served is the
+                # same row the unfiltered payload carries (status
+                # page sources and the live alert records still
+                # pass through). An unknown name is a 400, not a
+                # 404 and never an empty payload: the path is
+                # right, the input is not — the same rule as
+                # GET /api/incidents.
+                query = parse_qs(parsed.query)
+                name = query.get("endpoint", [None])[0]
+                if name is None:
+                    scoped = endpoints
+                else:
+                    scoped = [ep for ep in endpoints
+                              if ep["name"] == name]
+                    if not scoped:
+                        error = json.dumps(
+                            {"error": f"unknown endpoint {name!r}"}
+                        ).encode("utf-8")
+                        self.send_response(400)
+                        self.send_header("Content-Type",
+                                         "application/json")
+                        self.send_header("Content-Length",
+                                         str(len(error)))
+                        self.end_headers()
+                        self.wfile.write(error)
+                        return
                 payload = json.dumps(
-                    status_snapshot(history, endpoints,
+                    status_snapshot(history, scoped,
                                     status_page_sources=status_page_sources,
                                     sla_alerts=sla_alerts,
                                     cert_alerts=cert_alerts,
@@ -2570,7 +2600,6 @@ def make_handler(history, endpoints, status_page_sources=None,
                 self.end_headers()
                 self.wfile.write(payload)
                 return
-            parsed = urlsplit(self.path)
             if parsed.path == "/api/sla":
                 # ?month=YYYY-MM names the month; without it the
                 # current month is served. A bad month is a 400,
