@@ -2282,41 +2282,95 @@ def healthz_payload(started_at, endpoints, now=None):
     }
 
 
-def readyz_payload(started_at, endpoints, history, now=None):
+def _resolve_interval_seconds(value):
+    """The global check interval in seconds.
+
+    `value` is a plain number of seconds, or the shared
+    {"seconds": ...} dict the checker loop keeps in sync across
+    SIGHUP reloads (see cli.run_forever) — the server reads it
+    per request, so a config change applies without a restart.
+    None means no configured interval: the 30-second default.
+    """
+    if isinstance(value, dict):
+        return value.get("seconds", 30)
+    if value is None:
+        return 30
+    return value
+
+
+# How many missed check intervals make /readyz stale: a loop that
+# has produced no check within this many times the longest
+# effective check interval is treated as wedged.
+READYZ_STALENESS_MULTIPLIER = 3
+
+
+def readyz_payload(started_at, endpoints, history, now=None,
+                   interval_seconds=30):
     """Readiness payload for GET /readyz.
 
     `started_at` is the epoch second the monitor started;
     `endpoints` is the live endpoint list; `history` is the
-    recorded check history. The monitor is ready once it has
-    completed at least one check cycle since it started — every
-    configured endpoint has a check recorded at or after
-    `started_at` — so a supervisor can tell a monitor whose
-    checker loop never ran (or wedged before its first round)
-    from one that is actually checking. Readiness is about the
-    monitor, not the monitored endpoints: an endpoint that is
-    DOWN still counts as checked, so a failing service never
-    makes the monitor itself look unready. A check recorded
-    before `started_at` does not count — history loaded from
-    disk at startup is stale, and a restarted monitor whose
-    loop never runs again must not report ready on old data.
-    A skipped check counts: the loop reached that endpoint and
-    deliberately did not probe it (a dependency was down), so
-    the loop is running. With no endpoints configured the
-    monitor is never ready — there is nothing to check.
-    `pending_endpoints` names the endpoints still waiting for
-    their first check this run, so a supervisor can see what
-    is stuck; `reason` is None when ready.
+    recorded check history; `interval_seconds` is the global
+    check interval (a plain number, or the shared {"seconds": ...}
+    dict the checker loop keeps in sync across SIGHUP reloads).
+    The monitor is ready once it has completed at least one check
+    cycle since it started — every configured endpoint has a check
+    recorded at or after `started_at` — and stays ready only while
+    checks keep completing: a loop that wedges after its first
+    cycle goes not-ready once no check has completed within
+    `READYZ_STALENESS_MULTIPLIER` times the longest effective
+    check interval (an endpoint's own `check_interval_s` when it
+    has one, else the global `interval_seconds`), so a supervisor
+    can tell a monitor whose checker loop stopped running from one
+    that is actually checking. Readiness is about the monitor, not
+    the monitored endpoints: an endpoint that is DOWN still counts
+    as checked, so a failing service never makes the monitor itself
+    look unready. A check recorded before `started_at` does not
+    count — history loaded from disk at startup is stale, and a
+    restarted monitor whose loop never runs again must not report
+    ready on old data. A skipped check counts: the loop reached
+    that endpoint and deliberately did not probe it (a dependency
+    was down), so the loop is running — and a maintenance check
+    counts the same way, so an endpoint in a long maintenance
+    window does not make the monitor look wedged. With no
+    endpoints configured the monitor is never ready — there is
+    nothing to check. `pending_endpoints` names the endpoints
+    still waiting for their first check this run, so a supervisor
+    can see what is stuck; `reason` is None when ready.
+    `last_check_at` is the newest recorded check since start
+    (None when none), `staleness_seconds` how long ago that was
+    (None when none), and `staleness_threshold_seconds` the window
+    a check must fall inside — three times the longest effective
+    check interval (None with no endpoints).
     """
     ref = now if now is not None else time.time()
     names = [ep["name"] for ep in endpoints]
     checked = []
     pending = []
+    last_check_at = None
     for name in names:
         current = history.current(name)
         if current is not None and current["checked_at"] >= started_at:
             checked.append(name)
+            if (last_check_at is None
+                    or current["checked_at"] > last_check_at):
+                last_check_at = current["checked_at"]
         else:
             pending.append(name)
+    if names:
+        global_interval = _resolve_interval_seconds(interval_seconds)
+        longest_interval = max(
+            ep.get("check_interval_s") if ep.get("check_interval_s")
+            is not None else global_interval
+            for ep in endpoints)
+        staleness_threshold = (READYZ_STALENESS_MULTIPLIER
+                               * longest_interval)
+    else:
+        staleness_threshold = None
+    if last_check_at is None:
+        staleness_seconds = None
+    else:
+        staleness_seconds = max(0.0, ref - last_check_at)
     if not names:
         status = "not_ready"
         reason = "no endpoints configured"
@@ -2327,6 +2381,12 @@ def readyz_payload(started_at, endpoints, history, now=None):
         else:
             reason = ("waiting for first check of: "
                       + ", ".join(pending))
+    elif staleness_seconds > staleness_threshold:
+        status = "not_ready"
+        reason = ("checks are stale: last check "
+                  f"{staleness_seconds:.0f}s ago "
+                  "(threshold "
+                  f"{staleness_threshold:.0f}s)")
     else:
         status = "ready"
         reason = None
@@ -2338,6 +2398,9 @@ def readyz_payload(started_at, endpoints, history, now=None):
         "endpoints": len(names),
         "checked_endpoints": len(checked),
         "pending_endpoints": pending,
+        "last_check_at": last_check_at,
+        "staleness_seconds": staleness_seconds,
+        "staleness_threshold_seconds": staleness_threshold,
         "reason": reason,
     }
 
@@ -2345,7 +2408,8 @@ def readyz_payload(started_at, endpoints, history, now=None):
 def make_handler(history, endpoints, status_page_sources=None,
                  sla_alerts=None, cert_alerts=None, alert_records=None,
                  latency_p95_alerts=None, latency_p99_alerts=None,
-                 latency_p95_window=None, started_at=None):
+                 latency_p95_window=None, started_at=None,
+                 interval_seconds=30):
     if started_at is None:
         # The handler class is built when the server starts (see
         # serve), so this is the server's start time unless the
@@ -2365,11 +2429,17 @@ def make_handler(history, endpoints, status_page_sources=None,
                 return
             if self.path == "/readyz":
                 # 200 when the checker loop has completed at
-                # least one cycle since the monitor started, 503
-                # while it has not — a load balancer or supervisor
-                # must not send traffic to (or trust) a monitor
-                # that has not checked anything yet.
-                payload = readyz_payload(started_at, endpoints, history)
+                # least one cycle since the monitor started and
+                # checks are still completing — a loop that wedges
+                # after its first cycle goes 503 once no check has
+                # completed within three times the longest check
+                # interval — and 503 while it has not, so a load
+                # balancer or supervisor must not send traffic to
+                # (or trust) a monitor that has not checked
+                # anything yet, or has stopped checking.
+                payload = readyz_payload(
+                    started_at, endpoints, history,
+                    interval_seconds=interval_seconds)
                 body = json.dumps(payload).encode("utf-8")
                 self.send_response(
                     200 if payload["status"] == "ready" else 503)
@@ -2797,7 +2867,8 @@ def serve(history, endpoints, host="127.0.0.1", port=8080,
           status_page_sources=None, sla_alerts=None, cert_alerts=None,
           alert_records=None, latency_p95_alerts=None,
           latency_p99_alerts=None,
-          latency_p95_window=None, started_at=None):
+          latency_p95_window=None, started_at=None,
+          interval_seconds=30):
     """Serve the dashboard forever (Ctrl-C to stop).
 
     `status_page_sources` is the merged list of status page sources
@@ -2826,6 +2897,11 @@ def serve(history, endpoints, host="127.0.0.1", port=8080,
     and None means the 24-hour default. `started_at` is the epoch
     second the monitor started, reported by GET /healthz as the
     server's start time; None means now, when the server starts.
+    `interval_seconds` is the global check interval — a plain
+    number, or the shared {"seconds": ...} dict the checker loop
+    keeps in sync across SIGHUP reloads (see cli.run_forever) —
+    so GET /readyz judges staleness against the interval in
+    effect; None means the 30-second default.
     """
     if started_at is None:
         started_at = time.time()
@@ -2839,5 +2915,6 @@ def serve(history, endpoints, host="127.0.0.1", port=8080,
                      latency_p95_alerts=latency_p95_alerts,
                      latency_p99_alerts=latency_p99_alerts,
                      latency_p95_window=latency_p95_window,
-                     started_at=started_at))
+                     started_at=started_at,
+                     interval_seconds=interval_seconds))
     server.serve_forever()

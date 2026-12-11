@@ -6,10 +6,11 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from http.server import ThreadingHTTPServer
 
 from healthcheck import __version__
-from healthcheck.checker import CheckResult
+from healthcheck.checker import CheckResult, maintenance_result
 from healthcheck.server import make_handler, readyz_payload
 from healthcheck.store import History
 
@@ -31,17 +32,98 @@ class ReadyzPayloadTests(unittest.TestCase):
         history.record(_result("web", True, STARTED + 10))
         history.record(_result("db", False, STARTED + 20))
         payload = readyz_payload(STARTED, [WEB, DB], history,
-                                 now=STARTED + 600)
+                                 now=STARTED + 60)
         self.assertEqual(payload, {
             "status": "ready",
             "version": __version__,
             "started_at": STARTED,
-            "uptime_seconds": 600.0,
+            "uptime_seconds": 60.0,
             "endpoints": 2,
             "checked_endpoints": 2,
             "pending_endpoints": [],
+            "last_check_at": STARTED + 20,
+            "staleness_seconds": 40.0,
+            "staleness_threshold_seconds": 90,
             "reason": None,
         })
+
+    def test_not_ready_when_no_check_within_staleness_window(self):
+        # A loop that wedges after its first cycle goes not-ready
+        # once no check has completed within three times the
+        # longest check interval (3 x 30s = 90s here).
+        history = History()
+        history.record(_result("web", True, STARTED + 10))
+        history.record(_result("db", False, STARTED + 20))
+        payload = readyz_payload(STARTED, [WEB, DB], history,
+                                 now=STARTED + 600)
+        self.assertEqual(payload["status"], "not_ready")
+        self.assertEqual(payload["checked_endpoints"], 2)
+        self.assertEqual(payload["pending_endpoints"], [])
+        self.assertEqual(payload["last_check_at"], STARTED + 20)
+        self.assertEqual(payload["staleness_seconds"], 580.0)
+        self.assertEqual(payload["staleness_threshold_seconds"], 90)
+        self.assertEqual(
+            payload["reason"],
+            "checks are stale: last check 580s ago (threshold 90s)")
+
+    def test_ready_exactly_at_the_staleness_threshold(self):
+        # Stale means older than the threshold, not at it: a check
+        # exactly 3 x the interval old is still fresh.
+        history = History()
+        history.record(_result("web", True, STARTED + 10))
+        history.record(_result("db", False, STARTED + 20))
+        payload = readyz_payload(STARTED, [WEB, DB], history,
+                                 now=STARTED + 110)
+        self.assertEqual(payload["status"], "ready")
+        self.assertEqual(payload["staleness_seconds"], 90.0)
+        self.assertIsNone(payload["reason"])
+
+    def test_longest_interval_comes_from_per_endpoint_interval(self):
+        # The threshold is three times the LONGEST effective
+        # interval: an endpoint checked every 600s keeps the
+        # monitor ready 580s after its last check.
+        slow = {"name": "db", "type": "tcp", "host": "127.0.0.1",
+                "port": 5432, "check_interval_s": 600}
+        history = History()
+        history.record(_result("web", True, STARTED + 10))
+        history.record(_result("db", False, STARTED + 20))
+        payload = readyz_payload(STARTED, [WEB, slow], history,
+                                 now=STARTED + 600)
+        self.assertEqual(payload["status"], "ready")
+        self.assertEqual(payload["staleness_threshold_seconds"], 1800)
+        # And the same history is stale once it passes that window.
+        payload = readyz_payload(STARTED, [WEB, slow], history,
+                                 now=STARTED + 2000)
+        self.assertEqual(payload["status"], "not_ready")
+        self.assertEqual(payload["staleness_threshold_seconds"], 1800)
+
+    def test_global_interval_sets_the_threshold(self):
+        # An endpoint without its own check_interval_s uses the
+        # global interval: 3 x 120s here, not the 30s default.
+        history = History()
+        history.record(_result("web", True, STARTED + 10))
+        payload = readyz_payload(STARTED, [WEB], history,
+                                 now=STARTED + 200,
+                                 interval_seconds=120)
+        self.assertEqual(payload["status"], "ready")
+        self.assertEqual(payload["staleness_threshold_seconds"], 360)
+        payload = readyz_payload(STARTED, [WEB], history,
+                                 now=STARTED + 400,
+                                 interval_seconds=120)
+        self.assertEqual(payload["status"], "not_ready")
+
+    def test_maintenance_check_refreshes_staleness(self):
+        # An endpoint in a maintenance window is still recorded
+        # each round, so its last check stays fresh and a long
+        # window does not make the monitor look wedged.
+        history = History()
+        result = maintenance_result("web", "Sat 02:00-04:00")
+        history.record(replace(result, checked_at=STARTED + 500))
+        payload = readyz_payload(STARTED, [WEB], history,
+                                 now=STARTED + 540)
+        self.assertEqual(payload["status"], "ready")
+        self.assertEqual(payload["last_check_at"], STARTED + 500)
+        self.assertEqual(payload["staleness_seconds"], 40.0)
 
     def test_ready_even_when_an_endpoint_is_down(self):
         # Readiness is about the monitor, not the monitored
@@ -79,6 +161,9 @@ class ReadyzPayloadTests(unittest.TestCase):
         self.assertEqual(payload["status"], "not_ready")
         self.assertEqual(payload["endpoints"], 0)
         self.assertEqual(payload["reason"], "no endpoints configured")
+        self.assertIsNone(payload["last_check_at"])
+        self.assertIsNone(payload["staleness_seconds"])
+        self.assertIsNone(payload["staleness_threshold_seconds"])
 
     def test_stale_history_from_before_start_does_not_count(self):
         # History loaded from disk at startup is stale: a check
@@ -176,6 +261,57 @@ class ReadyzEndpointTests(unittest.TestCase):
         status, _, body = self._get("/readyz")
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["status"], "ready")
+
+    def test_readyz_goes_503_when_checks_go_stale(self):
+        # Live-server smoke for staleness: checks recorded long
+        # ago (a wedged loop) answer 503, and a fresh check
+        # brings the same server back to 200.
+        old = time.time() - 1000
+        self.history.record(_result("web", True, old))
+        self.history.record(_result("db", False, old))
+        status, _, body = self._get("/readyz")
+        self.assertEqual(status, 503)
+        payload = json.loads(body)
+        self.assertEqual(payload["status"], "not_ready")
+        self.assertTrue(payload["reason"].startswith("checks are stale"))
+        self.assertAlmostEqual(payload["staleness_seconds"], 1000,
+                               delta=5)
+        self.assertEqual(payload["staleness_threshold_seconds"], 90)
+        now = time.time()
+        self.history.record(_result("web", True, now))
+        self.history.record(_result("db", False, now))
+        status, _, body = self._get("/readyz")
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertEqual(payload["status"], "ready")
+        self.assertIsNone(payload["reason"])
+
+    def test_readyz_uses_configured_interval_for_staleness(self):
+        # The handler's interval_seconds sets the staleness
+        # window: with a 600s global interval, a check 1000s old
+        # is still fresh (threshold 1800s).
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            make_handler(self.history, self.endpoints,
+                         started_at=STARTED,
+                         interval_seconds=600))
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever,
+                         daemon=True).start()
+        try:
+            old = time.time() - 1000
+            self.history.record(_result("web", True, old))
+            self.history.record(_result("db", False, old))
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/readyz") as resp:
+                self.assertEqual(resp.status, 200)
+                payload = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(payload["status"], "ready")
+            self.assertEqual(
+                payload["staleness_threshold_seconds"], 1800)
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_readyz_is_503_with_no_endpoints_configured(self):
         server = ThreadingHTTPServer(

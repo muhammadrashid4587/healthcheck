@@ -362,6 +362,20 @@ endpoint, and serves a small status dashboard over `http.server`.
   or a second healthcheck instance can probe the monitor itself
   (who watches the watchman) without parsing the dashboard or
   tripping over an endpoint that happens to be DOWN.
+- A readiness endpoint: `GET /readyz` on the dashboard server
+  answers 200 once the checker loop has completed at least one
+  check cycle since the monitor started — every configured
+  endpoint has a check recorded — and 503 before that, with the
+  endpoints still waiting named. It stays ready only while
+  checks keep completing: once no check has completed within
+  three times the longest check interval it goes 503 again, so a
+  loop that wedges after its first cycle is detected too. The
+  payload names the newest check (`last_check_at`), how stale it
+  is (`staleness_seconds`), and the window it must fall inside
+  (`staleness_threshold_seconds`). Readiness is about the
+  monitor, not the monitored endpoints: a DOWN endpoint still
+  counts as checked, so a failing service never makes the
+  monitor itself look unready.
 - A `--version` flag: `python3 -m healthcheck.cli --version` prints
   `healthcheck 0.99.0` and exits 0 — no config file is read, no
   monitor starts, and no report runs, so a deploy script can ask the
@@ -2374,13 +2388,48 @@ make test   # python3 -m unittest discover -s tests -v
   endpoints still waiting named, so a supervisor can tell a
   wedged checker loop from a live one, the one thing
   `GET /healthz` cannot say — done in 0.100.0.
-- [ ] Staleness-aware readiness: `GET /readyz` also goes
+- [x] Staleness-aware readiness: `GET /readyz` also goes
   not-ready when no check has completed recently (no check
-  within N times the longest check interval), so a checker loop
-  that wedges after its first cycle is detected too, not only
-  one that never ran at all.
+  within three times the longest check interval), so a checker
+  loop that wedges after its first cycle is detected too, not
+  only one that never ran at all — done in 0.101.0.
+- [ ] One-shot readiness check: `--readyz` prints the same
+  readiness payload `GET /readyz` serves and exits 0 when the
+  monitor is ready, 1 when it is not, so a deploy script or CI
+  can probe readiness without starting the monitor or scraping
+  the dashboard.
 
 ## Changelog
+
+- **0.101.0** — Staleness-aware readiness: `GET /readyz` also
+  goes not-ready (503) when no check has completed recently —
+  no recorded check within three times the longest effective
+  check interval (an endpoint's own `check_interval_s` when it
+  has one, else the global `interval_seconds`) — so a checker
+  loop that wedges after its first cycle is detected too, not
+  only one that never ran at all. The payload gains
+  `last_check_at` (the newest recorded check since the monitor
+  started, `null` when none), `staleness_seconds` (how long ago
+  that was), and `staleness_threshold_seconds` (the window, three
+  times the longest interval), and the `reason` names the
+  staleness when it fires ("checks are stale: last check 580s
+  ago (threshold 90s)"). Readiness is still about the monitor,
+  not the monitored endpoints: a DOWN endpoint still counts as
+  checked, a skipped check still counts, and a maintenance
+  check counts too — an endpoint in a long maintenance window
+  is recorded each round, so it never makes the monitor look
+  wedged. The threshold follows the interval in effect: the
+  global interval is shared with the dashboard server across
+  SIGHUP reloads, like the p95 window, so a reload that changes
+  it applies without a restart. Honest limits: it proves a
+  check completed recently, not that every endpoint was checked
+  recently — a loop that checks one fast endpoint while
+  another's checks silently stop still reports ready; and a
+  check slower than three times its own interval looks stale
+  even though the loop is running. The roadmap is exhausted
+  again; the natural next item is a one-shot `--readyz` flag, so
+  a deploy script can probe readiness without starting the
+  monitor. Next: one-shot `--readyz` readiness check.
 
 - **0.100.0** — `GET /readyz` readiness endpoint on the dashboard
   server: it answers 200 with a small JSON payload — `status`,
@@ -2405,7 +2454,8 @@ make test   # python3 -m unittest discover -s tests -v
   `--version` prints and `GET /healthz` reports, so the flag
   and both endpoints can never disagree. Honest limits: it
   proves the loop completed at least one full cycle — a loop
-  that wedges after that still reports ready, and history
+  that wedges after that still reported ready until 0.101.0 made
+  readiness staleness-aware, and history
   loaded from disk at startup is stale, so a check recorded
   before this run started does not count. The roadmap is
   exhausted again; the natural next item is staleness-aware

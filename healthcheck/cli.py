@@ -1792,7 +1792,7 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
                  live_endpoints=None, live_sources=None, sla_alerts=None,
                  cert_alerts=None, alert_records=None,
                  latency_p95_alerts=None, latency_p99_alerts=None,
-                 latency_p95_window=None):
+                 latency_p95_window=None, readiness_interval=None):
     """Check rounds until `stop` is set; returns the config in effect
     when the loop ends.
 
@@ -1942,6 +1942,12 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
         if latency_p95_window is not None:
             latency_p95_window["hours"] = latency_p95_window_hours(
                 state_cfg, args)
+        # The same for the global check interval GET /readyz
+        # judges staleness against: a reload that changes it
+        # applies from the next round, like the p95 window.
+        if readiness_interval is not None:
+            readiness_interval["seconds"] = state_cfg.get(
+                "interval_seconds", 30)
         now = time.time()
         due = {ep["name"] for ep in endpoints
                if next_due.get(ep["name"], 0.0) <= now}
@@ -2067,6 +2073,11 @@ def run_forever(cfg, host, port, args=None, config_path=None):
     # /api/latency-p95 (its default) follow a config change
     # without a restart.
     latency_p95_window = {"hours": latency_p95_window_hours(cfg, args)}
+    # The global check interval, shared with the dashboard server:
+    # the checker loop keeps it in sync across SIGHUP reloads, so
+    # GET /readyz judges staleness against the interval in effect
+    # without a restart.
+    readiness_interval = {"seconds": cfg.get("interval_seconds", 30)}
     # The monitor's start time, captured before the checker thread
     # starts: GET /healthz reports it as the start time, and GET
     # /readyz only counts checks recorded at or after it, so a
@@ -2085,7 +2096,8 @@ def run_forever(cfg, host, port, args=None, config_path=None):
                 "alert_records": alert_records,
                 "latency_p95_alerts": latency_p95_alerts,
                 "latency_p99_alerts": latency_p99_alerts,
-                "latency_p95_window": latency_p95_window},
+                "latency_p95_window": latency_p95_window,
+                "readiness_interval": readiness_interval},
         name="checker", daemon=True)
     thread.start()
     log.info("dashboard at http://%s:%d/ — checking %d endpoint(s) every %ds "
@@ -2099,7 +2111,8 @@ def run_forever(cfg, host, port, args=None, config_path=None):
               latency_p95_alerts=latency_p95_alerts,
               latency_p99_alerts=latency_p99_alerts,
               latency_p95_window=latency_p95_window,
-              started_at=started_at)
+              started_at=started_at,
+              interval_seconds=readiness_interval)
     except KeyboardInterrupt:
         stop.set()
     finally:
