@@ -526,7 +526,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   report; the breach and when it was alerted show on the
   dashboard and in `GET /api/status`. `--sla-alert [YYYY-MM]`
   fires the same alerts once from the command line and exits,
-  for a cron job or a manual check.
+  for a cron job or a manual check; `--endpoint NAME` scopes
+  it to one endpoint — only that endpoint is evaluated, so
+  another endpoint's breach neither pages nor is recorded as
+  alerted — and an unknown name is a usage error (exit 2),
+  checked before the no-webhook early return so a typo cannot
+  pass silently.
 - Config hot-reload: while the monitor is running, edit
   `config.json` and send SIGHUP (`kill -HUP <pid>`); the new
   endpoints, check interval, per-endpoint check intervals,
@@ -2493,8 +2498,36 @@ make test   # python3 -m unittest discover -s tests -v
   CSV, and JSON show only that endpoint and the breaches list
   names only it, the CLI twin of `GET /api/sla?endpoint=NAME`;
   an unknown name is a usage error (exit 2) — done in 0.108.0.
+- [x] `--endpoint NAME` scoping for `--sla-alert`: only the
+  named endpoint is evaluated, so a cron job can page for one
+  service without alerting on the rest of the estate; an
+  unknown name is a usage error (exit 2) — done in 0.109.0.
 
 ## Changelog
+
+- **0.109.0** — `--endpoint NAME` scoping for `--sla-alert`:
+  `--sla-alert 2026-11 --endpoint api` evaluates only that
+  endpoint's monthly SLA breach, the alert twin of the
+  `--sla-report` scoping (0.108.0), so a cron job can page
+  for one service without alerting on the rest of the estate.
+  The scoped endpoints are the same filter the one-shot
+  reports apply, handed to the shared `SlaBreachAlerter`, so
+  the payload, the per-endpoint webhook routing, and the
+  one-alert-per-endpoint-per-month record are unchanged —
+  another endpoint's breach neither pages nor is recorded as
+  alerted by a run that named one service, and scoping to a
+  met or target-less endpoint sends nothing. An unknown name
+  is a usage error (exit 2, nothing sent), like the reports,
+  and it is checked before the no-webhook early return, so a
+  typo cannot pass silently just because nothing could have
+  been sent anyway. Honest limits: one endpoint at a time,
+  no comma list, and this scopes which endpoints are
+  evaluated, not the history read; a scoped endpoint with no
+  webhook route of its own still sends nothing. The roadmap
+  is exhausted again; `--endpoint NAME` does not scope the
+  one-shot `--latency-p95-alert` yet (it is rejected there),
+  so that is the natural next parity item. Next:
+  `--endpoint NAME` scoping for `--latency-p95-alert`.
 
 - **0.108.0** — `--endpoint NAME` scoping for `--sla-report`:
   `--sla-report 2026-11 --endpoint api` prints only that

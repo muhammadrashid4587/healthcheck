@@ -2315,14 +2315,15 @@ def main(argv=None):
                              "instead of printing it")
     parser.add_argument("--endpoint", default=None, metavar="NAME",
                         help="with --status, --incidents, "
-                             "--sla-report, --uptime-report, "
+                             "--sla-report, --sla-alert, "
+                             "--uptime-report, "
                              "--downtime-report, "
                              "--cert-expiry-report, "
                              "--latency-p95-report, or "
-                             "--latency-p99-report: export only "
-                             "this endpoint (an unknown name is an "
-                             "error, like GET /api/incidents answers "
-                             "a bad ?endpoint= with a 400)")
+                             "--latency-p99-report: report or alert "
+                             "on only this endpoint (an unknown name "
+                             "is an error, like GET /api/incidents "
+                             "answers a bad ?endpoint= with a 400)")
     parser.add_argument("--limit", type=int, default=None, metavar="N",
                         help="with --incidents: export at most N "
                              "incidents per endpoint, newest first "
@@ -2483,13 +2484,14 @@ def main(argv=None):
     if args.endpoint is not None and not (args.status
                                           or args.incidents
                                           or args.sla_report
+                                          or args.sla_alert
                                           or args.uptime_report
                                           or args.downtime_report
                                           or args.cert_expiry_report
                                           or args.latency_p95_report
                                           or args.latency_p99_report):
         parser.error("--endpoint needs --status, --incidents, "
-                     "--sla-report, --uptime-report, "
+                     "--sla-report, --sla-alert, --uptime-report, "
                      "--downtime-report, --cert-expiry-report, "
                      "--latency-p95-report, or --latency-p99-report")
     if args.uptime_out and not args.uptime_report:
@@ -2819,12 +2821,26 @@ def main(argv=None):
                 parser.error(str(exc))
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
+        endpoints = cfg.get("endpoints", [])
+        if args.endpoint is not None:
+            scoped = [ep for ep in endpoints
+                      if ep["name"] == args.endpoint]
+            if not scoped:
+                # An unknown --endpoint: an error, not a silent
+                # no-op — same rule as --sla-report, checked
+                # before the no-webhook return below so a typo
+                # cannot pass just because nothing could have
+                # been sent anyway.
+                parser.error(f"unknown endpoint: {args.endpoint}")
+            endpoints = scoped
         sla_alerter = make_sla_alerter(cfg, args)
         if sla_alerter is None:
             print("No webhook configured; no SLA breach alert sent.")
             return 0
-        sent = sla_alerter.maybe_alert(
-            history, cfg.get("endpoints", []), year, month)
+        # Only the scoped endpoints are evaluated, so another
+        # endpoint's breach neither pages nor is recorded as
+        # alerted by a run that named one service.
+        sent = sla_alerter.maybe_alert(history, endpoints, year, month)
         if sent:
             for payload in sent:
                 print(f"SLA breach alert sent for {payload['endpoint']}: "
