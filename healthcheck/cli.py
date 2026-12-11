@@ -2315,7 +2315,8 @@ def main(argv=None):
                              "instead of printing it")
     parser.add_argument("--endpoint", default=None, metavar="NAME",
                         help="with --status, --incidents, "
-                             "--uptime-report, --downtime-report, "
+                             "--sla-report, --uptime-report, "
+                             "--downtime-report, "
                              "--cert-expiry-report, "
                              "--latency-p95-report, or "
                              "--latency-p99-report: export only "
@@ -2481,13 +2482,14 @@ def main(argv=None):
                      "and --limit need --incidents")
     if args.endpoint is not None and not (args.status
                                           or args.incidents
+                                          or args.sla_report
                                           or args.uptime_report
                                           or args.downtime_report
                                           or args.cert_expiry_report
                                           or args.latency_p95_report
                                           or args.latency_p99_report):
         parser.error("--endpoint needs --status, --incidents, "
-                     "--uptime-report, "
+                     "--sla-report, --uptime-report, "
                      "--downtime-report, --cert-expiry-report, "
                      "--latency-p95-report, or --latency-p99-report")
     if args.uptime_out and not args.uptime_report:
@@ -2559,7 +2561,24 @@ def main(argv=None):
                 parser.error(str(exc))
         path = history_path(cfg, args)
         history = load_history(path, maxlen=cfg.get("history", 100))
-        report = sla_report(history, cfg.get("endpoints", []), year, month)
+        endpoints = cfg.get("endpoints", [])
+        if args.endpoint is not None:
+            scoped = [ep for ep in endpoints
+                      if ep["name"] == args.endpoint]
+            if not scoped:
+                # An unknown --endpoint: an error, not an empty
+                # report — same rule as --incidents, and as GET
+                # /api/sla, which answers a bad ?endpoint=
+                # with a 400, so a typo does not silently
+                # report on nothing.
+                parser.error(f"unknown endpoint: {args.endpoint}")
+            endpoints = scoped
+        # The report covers only the scoped endpoints, so the
+        # text report, the CSV, and the JSON — built on the
+        # shared `sla_report_payload` — all agree with each
+        # other and with the filtered live endpoint; the
+        # breaches list then names only the rows served.
+        report = sla_report(history, endpoints, year, month)
         if args.sla_format == "csv":
             output = render_sla_report_csv(report, year, month)
         elif args.sla_format == "json":

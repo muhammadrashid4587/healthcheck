@@ -514,7 +514,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   `?endpoint=NAME` to filter to one endpoint — the breaches
   list then names only the row served — and an unknown name
   is a 400 with a JSON error, like the other `/api/*`
-  reports. While the monitor
+  reports. `--endpoint NAME` scopes `--sla-report` the same
+  way: text, CSV, and JSON show only that endpoint, the
+  breaches list names only the row served, and an unknown
+  name is a usage error (exit 2). While the monitor
   runs, a breach is also alerted: the first time a month's report
   shows an endpoint below its target, one webhook POST goes out
   with the breach details (see `webhook_url` below — an
@@ -2486,8 +2489,33 @@ make test   # python3 -m unittest discover -s tests -v
   that endpoint's row is served and the breaches list names
   only it, so the live API scopes uniformly; an unknown name
   is a 400 with a JSON error — done in 0.107.0.
+- [x] `--endpoint NAME` scoping for `--sla-report`: text,
+  CSV, and JSON show only that endpoint and the breaches list
+  names only it, the CLI twin of `GET /api/sla?endpoint=NAME`;
+  an unknown name is a usage error (exit 2) — done in 0.108.0.
 
 ## Changelog
+
+- **0.108.0** — `--endpoint NAME` scoping for `--sla-report`:
+  `--sla-report 2026-11 --endpoint api` prints only that
+  endpoint's row of the monthly SLA report, the CLI twin of
+  `GET /api/sla?endpoint=NAME` (0.107.0) and the last one-shot
+  report that still printed every endpoint, so the CLI reports
+  now scope uniformly. The scoped report is the shared
+  `sla_report` over just the named endpoint, so the text, CSV,
+  and JSON rows are the same rows the unfiltered report and
+  the filtered live endpoint serve, and the breaches list
+  names only the row served — filtering to a met endpoint
+  never carries another endpoint's breach along. `--sla-out`
+  writes the scoped output the same way. An unknown name is a
+  usage error (exit 2, nothing printed), like the other
+  reports, never an empty report a typo could pass with.
+  Honest limits: one endpoint at a time, no comma list, and
+  this scopes the rows printed, not the history read. The
+  roadmap is exhausted again; `--endpoint NAME` does not
+  scope the one-shot `--sla-alert` yet (it is rejected
+  there), so that is the natural next parity item. Next:
+  `--endpoint NAME` scoping for `--sla-alert`.
 
 - **0.107.0** — `?endpoint=NAME` filtering for `GET /api/sla`:
   `GET /api/sla?endpoint=api` (with or without
