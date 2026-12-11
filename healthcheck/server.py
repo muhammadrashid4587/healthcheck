@@ -2533,8 +2533,9 @@ def make_handler(history, endpoints, status_page_sources=None,
             right, the input is not, and never an empty payload a
             typo could pass a gate with — and returns None, so
             the caller just returns. Shared by every `/api/*`
-            report and `GET /readyz` that takes `?endpoint=NAME`,
-            so they can never disagree about the rule.
+            report, `GET /readyz`, and `GET /metrics` that takes
+            `?endpoint=NAME`, so they can never disagree about
+            the rule.
             """
             name = query.get("endpoint", [None])[0]
             if name is None:
@@ -2924,9 +2925,19 @@ def make_handler(history, endpoints, status_page_sources=None,
                 self.end_headers()
                 self.wfile.write(payload)
                 return
-            if self.path == "/metrics":
+            if parsed.path == "/metrics":
+                # ?endpoint=NAME scopes the scrape to one
+                # endpoint, via the shared `_scoped_endpoints`
+                # every other scoped surface uses (an unknown
+                # name is the same 400 with a JSON error), so a
+                # per-service Prometheus job can scrape just its
+                # own series without ingesting the whole estate.
+                scoped = self._scoped_endpoints(
+                    parse_qs(parsed.query))
+                if scoped is None:
+                    return
                 payload = render_metrics(
-                    history, endpoints,
+                    history, scoped,
                     latency_p95_window_hours=_resolve_p95_window(
                         latency_p95_window)).encode("utf-8")
                 self.send_response(200)

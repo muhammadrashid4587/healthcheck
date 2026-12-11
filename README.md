@@ -362,6 +362,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   with p50/p95/p99 plus sum and count over the configured window
   (24 hours by default — see `latency_p95_window_hours` below), and
   check totals by result — so a Prometheus server can scrape it.
+  `GET /metrics?endpoint=NAME` scopes the scrape to one endpoint
+  (an unknown name is a 400 with a JSON error, like the `/api/*`
+  reports), so a per-service Prometheus job ingests only its own
+  series.
 - A liveness endpoint: `GET /healthz` on the dashboard server
   answers 200 with a small JSON payload — `status`, the running
   `version`, `started_at` (epoch seconds, when the monitor
@@ -1403,6 +1407,10 @@ totals and carry no latency; a failure below the flap threshold
 still shows UP and counts as a failure in the totals, since the
 check did fail. An endpoint with no counted data in a window has
 no series for that window — no data is not downtime.
+`?endpoint=NAME` scopes the scrape to that endpoint alone — every
+series served is one the unscoped scrape carries for it, and no
+other endpoint's series leak in; an unknown name is a 400 with a
+JSON error, and a blank `?endpoint=` is treated as absent.
 
 ## SLA report
 
@@ -2550,8 +2558,35 @@ make test   # python3 -m unittest discover -s tests -v
   the live twin of `--readyz --endpoint NAME`; an unknown name
   is a 400 with a JSON error, like the `/api/*` reports — done
   in 0.114.0.
+- [x] `?endpoint=NAME` filtering for `GET /metrics`: only the
+  named endpoint's series are served, so a per-service
+  Prometheus job can scrape just its own service; an unknown
+  name is a 400 with a JSON error, like the `/api/*` reports —
+  done in 0.115.0.
 
 ## Changelog
+
+- **0.115.0** — `?endpoint=NAME` filtering for `GET /metrics`:
+  `GET /metrics?endpoint=api` serves only that endpoint's
+  Prometheus series. The 0.114.0 audit claimed every scoped live
+  endpoint took an endpoint name, but `/metrics` still matched
+  the raw path, so any query string 404'd and a per-service
+  Prometheus job had to ingest (and pay cardinality for) the
+  whole estate to watch one service. The scoped endpoint comes
+  from the shared `_scoped_endpoints` the `/api/*` reports and
+  `GET /readyz` use, handed to the shared `render_metrics`, so
+  every series served is byte-identical to the one the unscoped
+  scrape carries for that endpoint and no other endpoint's
+  series leak in. An unknown name is a 400 with a JSON error,
+  like the other scoped endpoints, never an empty scrape a typo
+  could silently alert on nothing with. Honest limits: one
+  endpoint at a time, no comma list, and a blank `?endpoint=`
+  is treated as absent (the same `parse_qs` rule as the
+  `/api/*` reports), so it serves every endpoint. Next:
+  `?endpoint=NAME` filtering for the dashboard `GET /`, the
+  last live surface that still judges the whole estate at once
+  (deliberately not `GET /healthz` — liveness is about the
+  monitor, not an endpoint).
 
 - **0.114.0** — `?endpoint=NAME` filtering for `GET /readyz`:
   `GET /readyz?endpoint=api` judges only that endpoint's
