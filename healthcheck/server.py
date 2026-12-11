@@ -5,7 +5,10 @@ its expected vs actual HTTP status, uptime %, most recent latency,
 a sparkline of recent latencies, and last check time — plus a
 "Recent incidents" section listing each endpoint's recent outages,
 from the same History.recent_incidents() the API and the static
-status page use. GET /api/status returns the same data as JSON, for
+status page use. `?endpoint=NAME` filters the table and the
+incidents below it to one endpoint — an unknown name is a 400
+with a JSON error, like the `/api/*` reports, and the status
+page sources section still lists what the static page merges. GET /api/status returns the same data as JSON, for
 scripts and other tools that want to consume the live status without
 scraping the HTML. GET /api/sla returns the monthly SLA report as
 JSON — the same payload as `--sla-report --sla-format json`, for
@@ -2533,7 +2536,8 @@ def make_handler(history, endpoints, status_page_sources=None,
             right, the input is not, and never an empty payload a
             typo could pass a gate with — and returns None, so
             the caller just returns. Shared by every `/api/*`
-            report, `GET /readyz`, and `GET /metrics` that takes
+            report, `GET /readyz`, `GET /metrics`, and the
+            dashboard `GET /` that takes
             `?endpoint=NAME`, so they can never disagree about
             the rule.
             """
@@ -2948,12 +2952,27 @@ def make_handler(history, endpoints, status_page_sources=None,
                 self.end_headers()
                 self.wfile.write(payload)
                 return
-            if self.path != "/":
+            if parsed.path != "/":
                 self.send_response(404)
                 self.end_headers()
                 return
+            # ?endpoint=NAME filters the dashboard to one
+            # endpoint — table row and recent incidents alike —
+            # via the shared `_scoped_endpoints` every other
+            # scoped surface uses (an unknown name is the same
+            # 400 with a JSON error), handed to the shared
+            # `render_dashboard`, so the row served is the same
+            # row the unfiltered dashboard carries and no other
+            # endpoint's row or incidents leak in. The status
+            # page sources section still lists what the static
+            # page merges, like the sources list a scoped
+            # GET /api/status keeps.
+            scoped = self._scoped_endpoints(
+                parse_qs(parsed.query))
+            if scoped is None:
+                return
             page = render_dashboard(
-                history, endpoints,
+                history, scoped,
                 status_page_sources=status_page_sources,
                 sla_alerts=sla_alerts,
                 cert_alerts=cert_alerts,

@@ -366,6 +366,13 @@ endpoint, and serves a small status dashboard over `http.server`.
   (an unknown name is a 400 with a JSON error, like the `/api/*`
   reports), so a per-service Prometheus job ingests only its own
   series.
+- A filterable dashboard: `GET /?endpoint=NAME` on the dashboard
+  server renders the same table and recent-incidents section for
+  just that endpoint (an unknown name is a 400 with a JSON error,
+  like the `/api/*` reports), so a per-service bookmark or an
+  incident link shows one service without the rest of the estate;
+  the status page sources section still lists what the static
+  page merges.
 - A liveness endpoint: `GET /healthz` on the dashboard server
   answers 200 with a small JSON payload — `status`, the running
   `version`, `started_at` (epoch seconds, when the monitor
@@ -2563,8 +2570,40 @@ make test   # python3 -m unittest discover -s tests -v
   Prometheus job can scrape just its own service; an unknown
   name is a 400 with a JSON error, like the `/api/*` reports —
   done in 0.115.0.
+- [x] `?endpoint=NAME` filtering for the dashboard `GET /`:
+  only the named endpoint's row and recent incidents are
+  rendered, so a per-service bookmark shows one service; an
+  unknown name is a 400 with a JSON error, like the `/api/*`
+  reports — done in 0.116.0.
 
 ## Changelog
+
+- **0.116.0** — `?endpoint=NAME` filtering for the dashboard
+  `GET /`: `GET /?endpoint=api` renders only that endpoint's
+  table row and recent incidents, the last live surface that
+  still showed the whole estate at once (deliberately not
+  `GET /healthz` — liveness is about the monitor, not an
+  endpoint), so a per-service bookmark or incident link shows
+  one service without scrolling past the rest. The dashboard
+  route matched the raw path, so any query string 404'd; it now
+  matches the parsed path and takes the scoped endpoint from
+  the shared `_scoped_endpoints` the `/api/*` reports,
+  `GET /readyz`, and `GET /metrics` use, handed to the shared
+  `render_dashboard`, so the row served is the same row the
+  unfiltered dashboard carries and no other endpoint's row or
+  incidents leak in. The status page sources section still
+  lists what the static page merges, like the sources list a
+  scoped `GET /api/status` keeps. An unknown name is a 400
+  with a JSON error, like the other scoped endpoints, never an
+  empty page a typo could read as "nothing configured".
+  Honest limits: one endpoint at a time, no comma list, and a
+  blank `?endpoint=` is treated as absent (the same `parse_qs`
+  rule as the `/api/*` reports), so it renders every endpoint.
+  The roadmap is exhausted again; every live surface that
+  judges or renders endpoints now takes an endpoint name.
+  Next: propose the next real thing from the project's purpose
+  (not `GET /healthz` filtering — liveness is about the
+  monitor, not an endpoint).
 
 - **0.115.0** — `?endpoint=NAME` filtering for `GET /metrics`:
   `GET /metrics?endpoint=api` serves only that endpoint's
