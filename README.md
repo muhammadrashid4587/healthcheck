@@ -362,6 +362,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   or a second healthcheck instance can probe the monitor itself
   (who watches the watchman) without parsing the dashboard or
   tripping over an endpoint that happens to be DOWN.
+- A `--version` flag: `python3 -m healthcheck.cli --version` prints
+  `healthcheck 0.99.0` and exits 0 — no config file is read, no
+  monitor starts, and no report runs, so a deploy script can ask the
+  installed healthcheck what version it is before it decides whether
+  to restart it. It answers before any other flag is acted on, so
+  `--version --once` still just prints the version.
 - TLS certificate expiry: every HTTPS check reads the peer
   certificate's expiry (one extra short TLS handshake — urllib
   does not expose the socket it used) and records it with the
@@ -2357,8 +2363,28 @@ make test   # python3 -m unittest discover -s tests -v
   whatever the monitored endpoints' state, so a supervisor, a
   load balancer, or a second monitor can probe the monitor
   itself — done in 0.98.0.
+- [x] `--version` flag: print `healthcheck <version>` and exit 0,
+  without reading a config file, starting the monitor, or running
+  any report, so a deploy script can ask the installed healthcheck
+  what version it is — done in 0.99.0.
 
 ## Changelog
+
+- **0.99.0** — `--version` flag: it prints `healthcheck 0.99.0`
+  and exits 0, using argparse's version action, so it answers
+  during argument parsing — before the config file is loaded, so
+  a missing or broken config cannot stop it, and before any other
+  flag is acted on, so `--version --once` still just prints the
+  version and never starts the monitor. The printed version is
+  the same `__version__` `GET /healthz` reports, so the flag and
+  the liveness endpoint can never disagree. Honest limits: it
+  only names the installed code — it says nothing about whether
+  the running monitor is that version, or whether the config it
+  would load is valid. The roadmap is exhausted again; the
+  natural next item is a `GET /readyz` readiness endpoint, so a
+  supervisor can tell a wedged checker loop from a live one —
+  the one thing `GET /healthz` cannot say. Next: a `GET /readyz`
+  readiness endpoint.
 
 - **0.98.0** — `GET /healthz` liveness endpoint on the dashboard
   server: it answers 200 with a small JSON payload — `status`,

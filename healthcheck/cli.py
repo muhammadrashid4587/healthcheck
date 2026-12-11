@@ -25,6 +25,7 @@ import signal
 import threading
 import time
 
+from . import __version__
 from .alerts import (CertExpiryAlerter, LatencyP95Alerter,
                      LatencyP99Alerter, SlaBreachAlerter,
                      WebhookAlerter)
@@ -2104,6 +2105,12 @@ def main(argv=None):
         description="Tiny service health monitor with a status dashboard.")
     parser.add_argument("--config", default="config.json",
                         help="JSON config file (default: config.json)")
+    parser.add_argument("--version", action="version",
+                        version=f"healthcheck {__version__}",
+                        help="print the healthcheck version and exit — "
+                             "no config file is read, so a deploy script "
+                             "can ask the installed healthcheck what "
+                             "version it is")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--once", action="store_true",
