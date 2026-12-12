@@ -582,6 +582,21 @@ def retry_enabled(cfg, ep, args=None):
     return cfg.get("retry_on_failure", True)
 
 
+def resolve_retry_settings(cfg, args):
+    """Fill in every endpoint's effective `retry_on_failure`.
+
+    The effective setting folds in the --no-retry-on-failure flag
+    and the config's global `retry_on_failure`, neither of which
+    `render_metrics` / `status_snapshot` are given, so resolve it
+    onto each endpoint (via `retry_enabled`, the same rule the
+    checker loop applies) and the gauge and API can read it
+    straight off the endpoint. A SIGHUP reload re-resolves the
+    same way, so a global change lands without a restart.
+    """
+    for ep in cfg.get("endpoints", []):
+        ep["retry_on_failure"] = retry_enabled(cfg, ep, args)
+
+
 def endpoint_interval(cfg, ep):
     """Seconds between checks of one endpoint: its own
     `check_interval_s` when set, else the global `interval_seconds`
@@ -1894,6 +1909,7 @@ def monitor_loop(cfg, history, path, args, stop, config_path=None,
                         apply_check_interval_overrides(new_cfg, args)
                         apply_alert_threshold_overrides(new_cfg, args)
                         resolve_alert_thresholds(new_cfg, args)
+                        resolve_retry_settings(new_cfg, args)
                         apply_alert_cooldown_overrides(new_cfg, args)
                         resolve_alert_cooldowns(new_cfg, args)
                     except ValueError as exc:
@@ -2559,6 +2575,7 @@ def main(argv=None):
         apply_check_interval_overrides(cfg, args)
         apply_alert_threshold_overrides(cfg, args)
         resolve_alert_thresholds(cfg, args)
+        resolve_retry_settings(cfg, args)
         apply_alert_cooldown_overrides(cfg, args)
         resolve_alert_cooldowns(cfg, args)
     except ValueError as exc:

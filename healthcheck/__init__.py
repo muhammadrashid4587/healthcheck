@@ -20,7 +20,7 @@ too, and that alert shows on the dashboard and in GET
 /api/status as well.
 """
 
-__version__ = "0.136.0"
+__version__ = "0.137.0"
 
 from .alerts import (CertExpiryAlerter, LatencyP95Alerter,
                      LatencyP99Alerter, SlaBreachAlerter,
@@ -57,7 +57,7 @@ from .cli import (apply_alert_cooldown_overrides,
                   parse_max_latency,
                   reload_config, resolve_alert_cooldowns,
                   resolve_alert_thresholds,
-                  retry_enabled, select_check_targets,
+                  resolve_retry_settings, retry_enabled, select_check_targets,
                   validate_alert_cooldowns, validate_alert_thresholds,
                   validate_cert_expiry_warnings,
                   validate_check_intervals, validate_http_methods,
@@ -239,6 +239,7 @@ __all__ = [
     "render_uptime_report_json",
     "resolve_alert_cooldowns",
     "resolve_alert_thresholds",
+    "resolve_retry_settings",
     "resolve_smtp_config",
     "retry_enabled",
     "latency_sparkline",

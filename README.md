@@ -1488,8 +1488,21 @@ round, skipped and maintenance included at 0 since no check
 ran and no retry was spent, exactly as the API reports
 `retries` for them, and omitted only when never checked,
 exactly as the API reports `null` there — no data is not a
-clean first attempt), and
-`healthcheck_sla_breach` (gauge, 1 when the endpoint is below
+clean first attempt),
+`healthcheck_retry_on_failure` (gauge, 1 when a failed check
+is retried once before it counts, 0 when retries are disabled
+for the endpoint — its effective `retry_on_failure`, its own
+setting over the config's global one over the default on, with
+`--no-retry-on-failure` winning, resolved onto the endpoint at
+startup and on reload, from the same config value
+`GET /api/status` reads as `retry_on_failure`, so the gauge
+and the API can never disagree; always present, even with no
+checks recorded, since it is config, not a reading, and there
+is a default to report — so a scrape can tell a clean
+`healthcheck_retries` 0, first attempt passed with retries
+armed, from a disabled one where no retry was ever going to
+run, instead of hardcoding a copy of each endpoint's config),
+and `healthcheck_sla_breach` (gauge, 1 when the endpoint is below
 its `sla_target` in the current calendar month, 0 when it meets
 it — from the same `sla_report` row `GET /api/status` reads as
 `sla_breach`, so the gauge and the API can never disagree;
@@ -2910,8 +2923,40 @@ make test   # python3 -m unittest discover -s tests -v
   spent on the most recent recorded check, omitted only when
   never checked — so a scrape can see whether the latest
   check only passed on its retry — done in 0.136.0.
+- [x] `healthcheck_retry_on_failure` gauge in `GET /metrics`:
+  whether retries are enabled for the endpoint (effective
+  `retry_on_failure`, always present) — so a scrape can tell
+  a clean `healthcheck_retries` 0 from a disabled one — done
+  in 0.137.0.
 
 ## Changelog
+
+- **0.137.0** — `healthcheck_retry_on_failure` gauge in
+  `GET /metrics`: the gauge 0.136.0 promised. A
+  `healthcheck_retries` 0 was ambiguous — a clean first
+  attempt with retries armed, or retries switched off so no
+  retry was ever going to run — because whether retries are
+  enabled was config no series carried. The gauge reports the
+  endpoint's effective `retry_on_failure` (1 enabled, 0
+  disabled): its own setting over the config's global one over
+  the default on, with `--no-retry-on-failure` winning. The
+  global and the flag never reach `render_metrics`, so the
+  effective value is resolved onto each endpoint at startup
+  and on SIGHUP reload (the same `retry_enabled` rule the
+  checker loop applies), and `GET /api/status` now reports it
+  as `retry_on_failure` from the same value, so the gauge and
+  the API can never disagree. Always present, even with no
+  checks recorded: it is config, not a reading, and there is
+  a default to report; `?endpoint=NAME` scopes it like every
+  other series. Honest limits: it says retries are armed,
+  not that they help — read it beside `healthcheck_retries`
+  and `healthcheck_retries_total` for that — and it is the
+  setting in force now, so a history recorded under a
+  different setting still reads under today's. Next: a
+  `healthcheck_depends_on` info-style gauge — which endpoint
+  each endpoint depends on is config no series carries, so a
+  scrape seeing `healthcheck_skipped` 1 cannot tell which
+  dependency to blame without hardcoding the config.
 
 - **0.136.0** — `healthcheck_retries` gauge in `GET /metrics`:
   the gauge 0.135.0 promised. Retries spent on the most recent

@@ -607,7 +607,12 @@ def status_snapshot(history, endpoints, now=None,
     when the first attempt decided it, 1 when a first-attempt
     failure recovered on the retry — or None when never checked)
     and "retries_total" (retries spent across the recorded history,
-    so a flapping endpoint's blips stay visible), and "last_checked_at"
+    so a flapping endpoint's blips stay visible),
+    "retry_on_failure" (whether a failed check is retried once
+    before it counts — the endpoint's effective setting, resolved
+    from its own `retry_on_failure` over the config's global one
+    over the default True, with --no-retry-on-failure winning;
+    True when unresolved, the default), and "last_checked_at"
     (epoch seconds, or None when never checked). "sla_target" is the
     endpoint's configured SLA target, or None; "sla_breach" is True
     when the endpoint is below its target in the current calendar
@@ -807,6 +812,7 @@ def status_snapshot(history, endpoints, now=None,
             "retries": (cur.get("retries", 0) if cur is not None
                         else None),
             "retries_total": history.retries_total(name),
+            "retry_on_failure": ep.get("retry_on_failure", True),
             "last_checked_at": last,
             "sla_target": ep.get("sla_target"),
             "sla_breach": breached,
@@ -2081,6 +2087,22 @@ def render_metrics(history, endpoints, now=None,
       ``null`` there — no data is not a clean first attempt.
       Entries recorded before retries existed carry no key and
       read as 0, like everywhere else retries are read.
+    - ``healthcheck_retry_on_failure`` (gauge): 1 when a failed
+      check of the endpoint is retried once before it counts, 0
+      when retries are disabled for it — the endpoint's effective
+      ``retry_on_failure`` (its own setting over the config's
+      global one over the default on, with
+      ``--no-retry-on-failure`` winning, resolved onto the
+      endpoint at startup and on reload), from the same config
+      value ``GET /api/status`` reads as ``retry_on_failure``,
+      so the gauge and the API can never disagree. Always
+      present, even with no checks recorded: it is config, not
+      a reading, like ``healthcheck_alert_threshold``, and there
+      is a default to report — so a scrape can tell a clean
+      ``healthcheck_retries`` 0 (first attempt passed, retries
+      armed) from a disabled one (no retry was ever going to
+      run) instead of hardcoding a copy of each endpoint's
+      config.
     - ``healthcheck_cert_expiry_days`` (gauge): whole days until
       the endpoint's TLS certificate expires (negative when
       expired). Omitted for endpoints with no recorded expiry —
@@ -2492,6 +2514,16 @@ def render_metrics(history, endpoints, now=None,
             f'healthcheck_retries'
             f'{{name="{_prom_label(ep["name"])}"}} '
             f"{cur.get('retries', 0)}")
+    lines.append("# HELP healthcheck_retry_on_failure Whether a "
+                 "failed check is retried once before it counts "
+                 "(1) or retries are disabled for the endpoint "
+                 "(0).")
+    lines.append("# TYPE healthcheck_retry_on_failure gauge")
+    for ep in endpoints:
+        lines.append(
+            f'healthcheck_retry_on_failure'
+            f'{{name="{_prom_label(ep["name"])}"}} '
+            f"{1 if ep.get('retry_on_failure', True) else 0}")
     return "\n".join(lines) + "\n"
 
 
