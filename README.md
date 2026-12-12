@@ -1470,6 +1470,17 @@ consecutive-failures gauge beside it, since the threshold is
 config, not a reading — a never-checked endpoint still carries
 it — so a rule can compare
 `healthcheck_consecutive_failures >= healthcheck_alert_threshold`
+instead of hardcoding a copy of each endpoint's config),
+and `healthcheck_latency_p95_threshold_ms` (gauge, the endpoint's
+`latency_p95_threshold_ms` itself — the threshold the
+`healthcheck_latency_p95_alert` gauge is judged against, from
+the same config value `GET /api/status` reads as
+`latency_p95_threshold_ms`, so the gauge and the API can never
+disagree; omitted when the endpoint sets no threshold, since
+there is no default to report, but present whenever one is
+configured, even with no recorded latencies in the window,
+since the threshold is config, not a reading — so a rule can
+compare `healthcheck_latency_ms{quantile="0.95"}` against it
 instead of hardcoding a copy of each endpoint's config). The same
 exclusion rules apply as everywhere else: skipped and maintenance
 checks never ran, so they are omitted from the up gauge and the
@@ -2690,8 +2701,41 @@ make test   # python3 -m unittest discover -s tests -v
   present — the threshold twin of the consecutive-failures
   gauge, so a rule can compare the streak against it instead
   of hardcoding a copy of the config — done in 0.124.0.
+- [x] `healthcheck_latency_p95_threshold_ms` gauge in
+  `GET /metrics`: each endpoint's configured
+  `latency_p95_threshold_ms`, omitted with no threshold but
+  present even with no data in the window — the threshold twin
+  of the p95 alert gauge, so a rule can compare the windowed
+  p95 against it instead of hardcoding a copy of the config —
+  done in 0.125.0.
 
 ## Changelog
+
+- **0.125.0** — `healthcheck_latency_p95_threshold_ms` gauge in
+  `GET /metrics`: the gauge 0.124.0 promised.
+  `healthcheck_latency_p95_alert` says whether the windowed p95
+  breached, and `healthcheck_latency_ms{quantile="0.95"}` says
+  what the p95 is, but the `latency_p95_threshold_ms` they are
+  judged against was not a series, so a Prometheus rule had to
+  hardcode a copy of each endpoint's config, which drifts the
+  moment the config or a `--latency-p95-threshold` override
+  changes. The gauge carries the configured threshold, from
+  the same config value `GET /api/status` reads as
+  `latency_p95_threshold_ms`, so the gauge and the API can
+  never disagree, and a rule can fire on
+  `healthcheck_latency_ms{quantile="0.95"} >
+  healthcheck_latency_p95_threshold_ms`. Omitted when the
+  endpoint sets no threshold — there is no default to report —
+  but present whenever one is configured, even with no
+  recorded latencies in the window: the threshold is config,
+  not a reading, like `healthcheck_alert_threshold`, so the
+  comparison has its right-hand side from the first scrape;
+  `?endpoint=NAME` scopes it like every other series. Honest
+  limits: it names the threshold only — the window it is
+  judged over is still not a series, and the p99 threshold
+  has no gauge yet. Next: the
+  `healthcheck_latency_p99_threshold_ms` twin — the p99 alert
+  gauge has the same missing threshold.
 
 - **0.124.0** — `healthcheck_alert_threshold` gauge in
   `GET /metrics`: the gauge 0.123.0 promised.

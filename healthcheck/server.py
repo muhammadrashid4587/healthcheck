@@ -1874,6 +1874,20 @@ def render_metrics(history, endpoints, now=None,
       the gauge and the API can never disagree. Omitted when the
       endpoint has no threshold or no recorded latencies in the
       window — no data is not a breach.
+    - ``healthcheck_latency_p95_threshold_ms`` (gauge): the
+      endpoint's ``latency_p95_threshold_ms`` itself — the
+      threshold the alert gauge above is judged against, from
+      the same config value ``GET /api/status`` reads as
+      ``latency_p95_threshold_ms``, so the gauge and the API
+      can never disagree. Omitted when the endpoint sets no
+      threshold — there is no default to report — but present
+      whenever one is configured, even with no recorded
+      latencies in the window: the threshold is config, not a
+      reading, like ``healthcheck_alert_threshold``, so a rule
+      can compare the windowed p95 against it (e.g.
+      ``healthcheck_latency_ms{quantile="0.95"} >
+      healthcheck_latency_p95_threshold_ms``) instead of
+      hardcoding a copy of each endpoint's config.
     - ``healthcheck_latency_p99_alert`` (gauge): 1 when the
       endpoint's windowed p99 exceeds its
       ``latency_p99_threshold_ms``, 0 when it is inside it — from
@@ -2127,6 +2141,18 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_latency_p95_alert{{name="{name}"}} '
             f"{1 if state['alert'] else 0}")
+    lines.append("# HELP healthcheck_latency_p95_threshold_ms "
+                 "Windowed p95 latency in ms above which the "
+                 "endpoint's latency p95 alert fires (its "
+                 "latency_p95_threshold_ms).")
+    lines.append("# TYPE healthcheck_latency_p95_threshold_ms gauge")
+    for ep in endpoints:
+        threshold = ep.get("latency_p95_threshold_ms")
+        if threshold is None:
+            continue
+        lines.append(
+            f'healthcheck_latency_p95_threshold_ms'
+            f'{{name="{_prom_label(ep["name"])}"}} {threshold}')
     lines.append("# HELP healthcheck_latency_p99_alert Whether the "
                  "endpoint's windowed p99 latency exceeds its "
                  "latency_p99_threshold_ms (1) or is inside it (0), "
