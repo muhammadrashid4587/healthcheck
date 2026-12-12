@@ -1450,6 +1450,17 @@ split by `result="success"` / `"failure"`), and
 per endpoint — runs of consecutive confirmed-down checks — from
 the same grouping the incident lists use, so the counter and the
 lists can never disagree; always present, even at 0), and
+`healthcheck_retries_total` (counter, total retries spent on the
+endpoint's recorded checks, from the same
+`History.retries_total()` `GET /api/status` reads as
+`retries_total`, so the counter and the API can never disagree —
+a flapping endpoint's blips, where the first attempt failed and
+the retry recovered so the check recorded UP, stay visible to a
+scrape and a rule can `rate()` it to warn on rising flakiness
+before it confirms down; always present, even at 0, like
+`healthcheck_checks_total`, so a never-checked endpoint is 0 and
+the series is safe to alert on; the bounded history can truncate
+a very long past, so it counts the retries still recorded), and
 `healthcheck_sla_breach` (gauge, 1 when the endpoint is below
 its `sla_target` in the current calendar month, 0 when it meets
 it — from the same `sla_report` row `GET /api/status` reads as
@@ -2857,8 +2868,36 @@ make test   # python3 -m unittest discover -s tests -v
   checked, TCP, no response, skipped / maintenance) — so a
   rule can compare actual against `healthcheck_expect_status`
   in Prometheus alone — done in 0.133.0.
+- [x] `healthcheck_retries_total` counter in `GET /metrics`:
+  total retries spent across the recorded history, always
+  present even at 0 — so a flapping endpoint's recovered
+  blips stay visible to a scrape and a rule can `rate()` it
+  — done in 0.134.0.
 
 ## Changelog
+
+- **0.134.0** — `healthcheck_retries_total` counter in
+  `GET /metrics`: the counter 0.133.0 promised. Retries spent
+  across the recorded history is a reading the API reports
+  (`retries_total` in `GET /api/status`) but no series
+  carried, so a scrape could not see a flapping endpoint's
+  blips — first attempt failed, retry recovered, check
+  recorded UP, `healthcheck_up` still 1 — or `rate()` rising
+  flakiness before it confirms down. The counter carries
+  the same `History.retries_total()` sum the API reads, so
+  the counter and the API can never disagree. Always
+  present, even at 0, like `healthcheck_checks_total` beside
+  it: a never-checked endpoint is 0, so the series is safe
+  to alert on; `?endpoint=NAME` scopes it like every other
+  series. Honest limits: the bounded history can truncate a
+  very long past, so it counts the retries still recorded
+  (like `healthcheck_incidents_total`), and it does not split
+  recovered blips from retries that failed too — that split
+  is still only in the persisted history. Next: a
+  `healthcheck_last_checked_timestamp_seconds` gauge — when
+  the most recent check ran is a reading the API reports
+  (`last_checked_at`) but no series carries, so a scrape
+  cannot alert on a stale monitor that stopped checking.
 
 - **0.133.0** — `healthcheck_status_code` gauge in
   `GET /metrics`: the gauge 0.132.0 promised, the natural

@@ -2036,6 +2036,18 @@ def render_metrics(history, endpoints, now=None,
       lists can never disagree. Always present, even at 0; the
       bounded history can truncate a very long past, so it counts
       the incidents still recorded.
+    - ``healthcheck_retries_total`` (counter): total retries
+      spent on the endpoint's recorded checks, from the same
+      ``History.retries_total()`` ``GET /api/status`` reads as
+      ``retries_total``, so the counter and the API can never
+      disagree — a flapping endpoint's blips (first attempt
+      failed, retry recovered, check recorded UP) stay visible
+      to a scrape and a rule can rate() it to warn on rising
+      flakiness before it confirms down. Always present, even
+      at 0, like ``healthcheck_checks_total`` beside it: a
+      never-checked endpoint is 0, so the series is safe to
+      alert on. The bounded history can truncate a very long
+      past, so it counts the retries still recorded.
     - ``healthcheck_cert_expiry_days`` (gauge): whole days until
       the endpoint's TLS certificate expires (negative when
       expired). Omitted for endpoints with no recorded expiry —
@@ -2414,6 +2426,13 @@ def render_metrics(history, endpoints, now=None,
         name = _prom_label(ep["name"])
         lines.append(f'healthcheck_incidents_total{{name="{name}"}} '
                      f"{history.incidents_total(ep['name'])}")
+    lines.append("# HELP healthcheck_retries_total Total retries "
+                 "spent on the endpoint's recorded checks.")
+    lines.append("# TYPE healthcheck_retries_total counter")
+    for ep in endpoints:
+        name = _prom_label(ep["name"])
+        lines.append(f'healthcheck_retries_total{{name="{name}"}} '
+                     f"{history.retries_total(ep['name'])}")
     return "\n".join(lines) + "\n"
 
 
