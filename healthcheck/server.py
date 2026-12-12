@@ -1826,6 +1826,19 @@ def render_metrics(history, endpoints, now=None,
       to 0, so the series is safe to alert on (e.g. alert when it
       reaches the endpoint's ``alert_threshold`` — the flap
       threshold by default).
+    - ``healthcheck_alert_threshold`` (gauge): the endpoint's
+      effective ``alert_threshold`` itself — its own value when
+      set, else the flap threshold in effect (3 by default),
+      from the same fallback ``GET /api/status`` reads as
+      ``alert_threshold``, so the gauge and the API can never
+      disagree. Always present, like
+      ``healthcheck_consecutive_failures`` beside it — the
+      threshold is config, not a reading, so a never-checked
+      endpoint still carries it — so a rule can compare the
+      failure streak against it (e.g.
+      ``healthcheck_consecutive_failures >=
+      healthcheck_alert_threshold``) instead of hardcoding a
+      copy of each endpoint's config.
     - ``healthcheck_uptime_ratio`` (gauge): share of checks that
       were up, all-time, plus ``_24h``, ``_7d``, and ``_30d``
       variants over the last 24 hours / 7 days / 30 days. Omitted
@@ -1983,6 +1996,18 @@ def render_metrics(history, endpoints, now=None,
             f'healthcheck_consecutive_failures'
             f'{{name="{_prom_label(ep["name"])}"}} '
             f"{history.consecutive_failures(ep['name'])}")
+    lines.append("# HELP healthcheck_alert_threshold Consecutive "
+                 "failed checks at which the endpoint's down alert "
+                 "fires (its alert_threshold, the flap threshold "
+                 "by default).")
+    lines.append("# TYPE healthcheck_alert_threshold gauge")
+    for ep in endpoints:
+        threshold = ep.get("alert_threshold")
+        if threshold is None:
+            threshold = DEFAULT_THRESHOLD
+        lines.append(
+            f'healthcheck_alert_threshold'
+            f'{{name="{_prom_label(ep["name"])}"}} {threshold}')
     lines.append("# HELP healthcheck_cert_expiry_days Days until the "
                  "endpoint's TLS certificate expires (negative when "
                  "expired).")

@@ -1460,7 +1460,17 @@ checks in a row the endpoint has right now — the same run
 `down_since` starts from, so the gauge and the outage clock can
 never disagree; always present, even at 0, so a Prometheus
 server can alert when it reaches the endpoint's `alert_threshold`
-— the flap threshold, 3 by default, when the endpoint sets none). The same
+— the flap threshold, 3 by default, when the endpoint sets none),
+and `healthcheck_alert_threshold` (gauge, that threshold itself —
+the endpoint's own `alert_threshold` when set, else the flap
+threshold in effect, 3 by default, from the same fallback
+`GET /api/status` reads as `alert_threshold`, so the gauge and
+the API can never disagree; always present, like the
+consecutive-failures gauge beside it, since the threshold is
+config, not a reading — a never-checked endpoint still carries
+it — so a rule can compare
+`healthcheck_consecutive_failures >= healthcheck_alert_threshold`
+instead of hardcoding a copy of each endpoint's config). The same
 exclusion rules apply as everywhere else: skipped and maintenance
 checks never ran, so they are omitted from the up gauge and the
 totals and carry no latency; a failure below the flap threshold
@@ -2674,8 +2684,43 @@ make test   # python3 -m unittest discover -s tests -v
   or maintenance, omitted when never checked — so a scrape can
   see an endpoint accumulating unconfirmed failures while
   `healthcheck_up` still reads 1 — done in 0.123.0.
+- [x] `healthcheck_alert_threshold` gauge in `GET /metrics`:
+  each endpoint's effective `alert_threshold` (its own value
+  when set, else the flap threshold, 3 by default), always
+  present — the threshold twin of the consecutive-failures
+  gauge, so a rule can compare the streak against it instead
+  of hardcoding a copy of the config — done in 0.124.0.
 
 ## Changelog
+
+- **0.124.0** — `healthcheck_alert_threshold` gauge in
+  `GET /metrics`: the gauge 0.123.0 promised.
+  `healthcheck_consecutive_failures` says how long the current
+  failure streak is, and its docs say to alert when it reaches
+  the endpoint's `alert_threshold` — but the threshold itself
+  was not a series, so a Prometheus rule had to hardcode a copy
+  of each endpoint's config, which drifts the moment the
+  config, an `--alert-threshold` override, or the flap
+  threshold behind the default changes. The gauge carries the
+  effective threshold — the endpoint's own `alert_threshold`
+  when set, else the flap threshold in effect, 3 by default —
+  from the same fallback `GET /api/status` reads as
+  `alert_threshold`, so the gauge and the API can never
+  disagree, and a rule can fire on
+  `healthcheck_consecutive_failures >=
+  healthcheck_alert_threshold`. Always present, like the
+  consecutive-failures gauge beside it: the threshold is
+  config, not a reading, so a never-checked endpoint still
+  carries it and the comparison has both sides from the first
+  scrape; `?endpoint=NAME` scopes it like every other series.
+  Honest limits: it names when the down alert fires, not when
+  the endpoint flips DOWN — an `alert_threshold` below the flap
+  threshold still cannot page before confirmation, and the
+  flap threshold itself is not a separate series. Next: the
+  `healthcheck_latency_p95_threshold_ms` gauge — the p95 alert
+  gauge says whether the windowed p95 breached, but the
+  threshold it was judged against is not a series either.
+
 
 - **0.123.0** — `healthcheck_unconfirmed` gauge in
   `GET /metrics`: the gauge 0.122.0 promised. Maintenance and
