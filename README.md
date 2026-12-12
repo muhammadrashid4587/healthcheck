@@ -1382,20 +1382,31 @@ UP, 0 when DOWN — omitted for a never-checked, SKIPPED, or
 maintenance endpoint), `healthcheck_maintenance` (gauge, 1 when
 the endpoint's latest recorded round was a maintenance window —
 the same flag `GET /api/status` reads as status MAINTENANCE — 0
-when the latest round was up, down, or skipped, so a scrape can
-tell a deliberately paused endpoint, whose `healthcheck_up`
+when the latest round was up, down, skipped, or unconfirmed, so
+a scrape can tell a deliberately paused endpoint, whose `healthcheck_up`
 series is omitted, from a skipped one or from no data, and a
 rule can suppress or annotate alerts during the window; omitted
 when never checked — no data is not maintenance),
 `healthcheck_skipped` (gauge, 1 when the endpoint's latest
 recorded round was skipped because its `depends_on` dependency
 was not UP — the same flag `GET /api/status` reads as status
-SKIPPED — 0 when the latest round was up, down, or maintenance,
-so a scrape can tell an endpoint blocked on a dependency, whose
-`healthcheck_up` series is omitted, from a paused one or from no
-data, and a rule can alert on the dependency instead of paging
+SKIPPED — 0 when the latest round was up, down, maintenance, or
+unconfirmed, so a scrape can tell an endpoint blocked on a
+dependency, whose `healthcheck_up` series is omitted, from a
+paused one or from no data, and a rule can alert on the dependency instead of paging
 for every dependent behind it; omitted when never checked — no
 data is not skipped),
+`healthcheck_unconfirmed` (gauge, 1 when the endpoint's latest
+recorded round was a failed check below the flap threshold —
+the check ran and failed, but the endpoint is not confirmed
+down yet, the same flag `GET /api/status` still reads as status
+UP — 0 when the latest round was up, confirmed down, skipped,
+or maintenance, so a scrape can tell an endpoint accumulating
+unconfirmed failures, whose `healthcheck_up` series still
+reads 1 exactly as for a genuinely healthy endpoint, from one
+that is really up, and a rule can warn before the threshold
+confirms it down; omitted when never checked — no data is not
+unconfirmed),
 `healthcheck_down_seconds` (gauge, seconds
 the endpoint has been down — 0 when up, counted from the first
 failed check in the current run, unconfirmed ones included;
@@ -2657,8 +2668,42 @@ make test   # python3 -m unittest discover -s tests -v
   series is omitted) from a paused one or from no data, and a
   rule can alert on the dependency instead of every dependent —
   done in 0.122.0.
+- [x] `healthcheck_unconfirmed` gauge in `GET /metrics`: 1 when
+  an endpoint's latest recorded round was a failed check below
+  the flap threshold, 0 when it was up, confirmed down, skipped,
+  or maintenance, omitted when never checked — so a scrape can
+  see an endpoint accumulating unconfirmed failures while
+  `healthcheck_up` still reads 1 — done in 0.123.0.
 
 ## Changelog
+
+- **0.123.0** — `healthcheck_unconfirmed` gauge in
+  `GET /metrics`: the gauge 0.122.0 promised. Maintenance and
+  skipped completed the non-up/down states, but one state was
+  still invisible to a scrape: a failed check below the flap
+  threshold is recorded unconfirmed and still reads UP, so
+  `healthcheck_up` is 1 for an endpoint accumulating failures
+  exactly as for a genuinely healthy one, and no Prometheus
+  rule could warn before the threshold confirms it down. The
+  gauge reads the same `unconfirmed` flag on the latest
+  recorded round that `GET /api/status` still reads as status
+  UP — 1 when unconfirmed, 0 when the latest round was up,
+  confirmed down, skipped, or maintenance — so the gauge and
+  the API can never disagree, and crossing the threshold (or
+  recovering) flips it back to 0. Omitted when the endpoint was
+  never checked — no data is not unconfirmed, and not an
+  all-clear either, same as the other boolean gauges;
+  `?endpoint=NAME` scopes it like every other series. Honest
+  limits: it is the latest recorded round's state, like the
+  dashboard status — no flap-threshold series naming how many
+  failures confirm the endpoint down, and no
+  unconfirmed-since timestamp; the run length stays in
+  `healthcheck_consecutive_failures` and `GET /api/status`.
+  Next: the `healthcheck_alert_threshold` gauge — the
+  consecutive-failures gauge says to alert when it reaches the
+  endpoint's threshold, but the threshold itself is not a
+  series, so a rule has to hardcode a copy of each endpoint's
+  config.
 
 - **0.122.0** — `healthcheck_skipped` gauge in `GET /metrics`:
   the twin 0.121.0 promised, completing the boolean-state audit.

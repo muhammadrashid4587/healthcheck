@@ -1780,8 +1780,8 @@ def render_metrics(history, endpoints, now=None,
       latest recorded round was a maintenance window (the check
       never ran — the same ``maintenance`` flag ``GET /api/status``
       reads as status MAINTENANCE), 0 when the latest round was
-      anything else (up, down, or skipped), so a scrape can tell
-      an endpoint deliberately paused for maintenance — whose
+      anything else (up, down, skipped, or unconfirmed), so a
+      scrape can tell an endpoint deliberately paused for maintenance — whose
       ``healthcheck_up`` series is omitted — from one that is
       skipped or simply has no reading, and a rule can suppress
       or annotate alerts during the window. Omitted when the
@@ -1792,14 +1792,27 @@ def render_metrics(history, endpoints, now=None,
       ``depends_on`` dependency was not UP (the check never ran —
       the same ``skipped`` flag ``GET /api/status`` reads as
       status SKIPPED), 0 when the latest round was anything else
-      (up, down, or maintenance), so a scrape can tell an
-      endpoint blocked on a dependency — whose
+      (up, down, maintenance, or unconfirmed), so a scrape can
+      tell an endpoint blocked on a dependency — whose
       ``healthcheck_up`` series is omitted — from one in
       maintenance or simply with no reading, and a rule can
       alert on the dependency instead of paging for every
       dependent behind it. Omitted when the endpoint was never
       checked — no data is not skipped, and not an all-clear
       either.
+    - ``healthcheck_unconfirmed`` (gauge): 1 when the endpoint's
+      latest recorded round was a failed check below the flap
+      threshold (the check ran and failed, but the endpoint is
+      not confirmed down yet — the same ``unconfirmed`` flag
+      ``GET /api/status`` still reads as status UP), 0 when the
+      latest round was anything else (up, confirmed down,
+      skipped, or maintenance), so a scrape can tell an endpoint
+      accumulating unconfirmed failures — whose
+      ``healthcheck_up`` series still reads 1, exactly as for a
+      genuinely healthy endpoint — from one that is really up,
+      and a rule can warn before the threshold confirms it down.
+      Omitted when the endpoint was never checked — no data is
+      not unconfirmed, and not an all-clear either.
     - ``healthcheck_down_seconds`` (gauge): seconds the endpoint
       has been down, 0 when it is up. An endpoint that was never
       checked, is currently SKIPPED, or is in maintenance has no
@@ -1934,6 +1947,19 @@ def render_metrics(history, endpoints, now=None,
             f'healthcheck_skipped'
             f'{{name="{_prom_label(ep["name"])}"}} '
             f"{1 if cur.get('skipped', False) else 0}")
+    lines.append("# HELP healthcheck_unconfirmed Whether the "
+                 "endpoint's latest round was a failed check below "
+                 "the flap threshold, not yet confirmed down (1) "
+                 "or not (0).")
+    lines.append("# TYPE healthcheck_unconfirmed gauge")
+    for ep in endpoints:
+        cur = history.current(ep["name"])
+        if cur is None:
+            continue
+        lines.append(
+            f'healthcheck_unconfirmed'
+            f'{{name="{_prom_label(ep["name"])}"}} '
+            f"{1 if cur.get('unconfirmed', False) else 0}")
     lines.append("# HELP healthcheck_down_seconds Seconds the endpoint "
                  "has been down (0 when up).")
     lines.append("# TYPE healthcheck_down_seconds gauge")
