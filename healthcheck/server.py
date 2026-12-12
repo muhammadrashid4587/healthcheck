@@ -2007,7 +2007,23 @@ def render_metrics(history, endpoints, now=None,
       see which endpoints assert on an exact code (e.g. 204)
       instead of hardcoding a copy of each endpoint's config.
       It names the expected code only, not the code the last
-      check actually returned.
+      check actually returned — that is
+      ``healthcheck_status_code`` below.
+    - ``healthcheck_status_code`` (gauge): the actual HTTP
+      status code the most recent check returned, from the
+      same history entry ``GET /api/status`` reads as
+      ``status_code``, so the gauge and the API can never
+      disagree — and a rule can compare it against
+      ``healthcheck_expect_status`` above in Prometheus alone.
+      Unlike the expected code it is a reading, not config:
+      omitted when the latest entry carries no code — never
+      checked, a TCP endpoint, a check that never got a
+      response (connection error, timeout), or a skipped /
+      maintenance round, which never ran — exactly as the API
+      reports ``null`` there, since no data is not a status.
+      A failed check that did get a response (e.g. 500, or a
+      code that mismatched ``expect_status``) still reports
+      that code.
     - ``healthcheck_checks_total`` (counter): total checks that ran,
       split by ``result="success"`` / ``"failure"``. Skipped and
       maintenance checks never ran and are not counted; an
@@ -2369,6 +2385,18 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_expect_status'
             f'{{name="{_prom_label(ep["name"])}"}} {expect_status}')
+    lines.append("# HELP healthcheck_status_code HTTP status code "
+                 "the most recent check actually returned.")
+    lines.append("# TYPE healthcheck_status_code gauge")
+    for ep in endpoints:
+        cur = history.current(ep["name"])
+        status_code = cur.get("status_code") if cur is not None \
+            else None
+        if status_code is None:
+            continue
+        lines.append(
+            f'healthcheck_status_code'
+            f'{{name="{_prom_label(ep["name"])}"}} {status_code}')
     lines.append("# HELP healthcheck_checks_total Total checks that ran, "
                  "by result.")
     lines.append("# TYPE healthcheck_checks_total counter")

@@ -1519,6 +1519,19 @@ endpoints assert on an exact code, e.g. 204, instead of
 hardcoding a copy of each endpoint's config; it names the
 expected code only, not the code the last check actually
 returned),
+and `healthcheck_status_code` (gauge, the actual HTTP
+status code the most recent check returned, from the same
+history entry `GET /api/status` reads as `status_code`, so
+the gauge and the API can never disagree — and a rule can
+compare it against `healthcheck_expect_status` in
+Prometheus alone; unlike the expected code it is a reading,
+not config, so it is omitted when the latest entry carries
+no code — never checked, a TCP endpoint, a check that never
+got a response, or a skipped / maintenance round, which
+never ran — exactly as the API reports `null` there, since
+no data is not a status, while a failed check that did get
+a response, e.g. 500 or a code that mismatched
+`expect_status`, still reports that code),
 and `healthcheck_consecutive_failures` (gauge, how many failed
 checks in a row the endpoint has right now — the same run
 `down_since` starts from, so the gauge and the outage clock can
@@ -2838,8 +2851,41 @@ make test   # python3 -m unittest discover -s tests -v
   even with no checks recorded — so a scrape can see which
   endpoints assert on an exact HTTP code instead of
   hardcoding a copy of the config — done in 0.132.0.
+- [x] `healthcheck_status_code` gauge in `GET /metrics`:
+  the actual HTTP code the most recent check returned,
+  omitted when the latest entry carries no code (never
+  checked, TCP, no response, skipped / maintenance) — so a
+  rule can compare actual against `healthcheck_expect_status`
+  in Prometheus alone — done in 0.133.0.
 
 ## Changelog
+
+- **0.133.0** — `healthcheck_status_code` gauge in
+  `GET /metrics`: the gauge 0.132.0 promised, the natural
+  twin of `healthcheck_expect_status`. The expected code
+  had a series but the code the last check actually
+  returned (`status_code` in `GET /api/status`) did not, so
+  a scrape could not see what an endpoint really answered
+  — 200 vs 204 vs a 500 behind a DOWN — or compare actual
+  against expected without leaving Prometheus. The gauge
+  carries the most recent entry's code itself, from the
+  same history entry the API reads, so the gauge and the
+  API can never disagree. Unlike the expected code it is a
+  reading, not config: omitted when the latest entry
+  carries no code — never checked, a TCP endpoint, a check
+  that never got a response (connection error, timeout), or
+  a skipped / maintenance round, which never ran — exactly
+  as the API reports `null` there, since no data is not a
+  status; a failed check that did get a response still
+  reports its code, including one that mismatched
+  `expect_status`; `?endpoint=NAME` scopes it like every
+  other series. Honest limits: it is the latest entry only,
+  so a skipped / maintenance round hides the previous code
+  (matching the API), and it carries no history — how often
+  each code occurred is still only in the persisted
+  history. Next: a `healthcheck_retries_total` counter —
+  retries spent across the recorded history is a reading
+  the API reports (`retries_total`) but no series carries.
 
 - **0.132.0** — `healthcheck_expect_status` gauge in
   `GET /metrics`: the gauge 0.131.0 promised. An endpoint
