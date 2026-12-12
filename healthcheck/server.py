@@ -1866,6 +1866,15 @@ def render_metrics(history, endpoints, now=None,
       window, so the gauge and the API can never disagree.
       Omitted when no expiry was recorded — no data is not a
       warning (and not an all-clear either).
+    - ``healthcheck_cert_expiry_warn_days`` (gauge): the
+      endpoint's ``cert_expiry_warn_days`` window itself (30 by
+      default) — the threshold the warning gauge above is judged
+      against, so a scrape can see (and a rule can compare
+      ``healthcheck_cert_expiry_days`` against) the window
+      actually in force instead of assuming the default.
+      Omitted when no expiry was recorded, same as the days and
+      warning gauges beside it — a threshold for a certificate
+      the monitor has never read is not a reading.
     """
     lines = []
     lines.append("# HELP healthcheck_up Whether the endpoint is "
@@ -1929,6 +1938,19 @@ def render_metrics(history, endpoints, now=None,
             f'healthcheck_cert_expiry_warning'
             f'{{name="{_prom_label(ep["name"])}"}} '
             f"{1 if warning else 0}")
+    lines.append("# HELP healthcheck_cert_expiry_warn_days Days before "
+                 "expiry at which the endpoint's TLS certificate "
+                 "starts warning (its cert_expiry_warn_days window).")
+    lines.append("# TYPE healthcheck_cert_expiry_warn_days gauge")
+    for ep in endpoints:
+        if history.cert_expiry(ep["name"]) is None:
+            continue
+        warn_days = ep.get("cert_expiry_warn_days")
+        if warn_days is None:
+            warn_days = DEFAULT_CERT_EXPIRY_WARN_DAYS
+        lines.append(
+            f'healthcheck_cert_expiry_warn_days'
+            f'{{name="{_prom_label(ep["name"])}"}} {warn_days}')
     lines.append("# HELP healthcheck_uptime_ratio Share of checks that "
                  "were up (all-time).")
     lines.append("# TYPE healthcheck_uptime_ratio gauge")

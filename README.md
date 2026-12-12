@@ -1406,6 +1406,13 @@ outside it, from the same `cert_expiring_soon` `GET /api/status`
 reads as `cert_expiry_warning`, so the gauge and the API can
 never disagree; omitted when no expiry was recorded — no data
 is not a warning, and not an all-clear either),
+`healthcheck_cert_expiry_warn_days` (gauge, the endpoint's
+`cert_expiry_warn_days` window itself — 30 by default — the
+threshold the warning gauge is judged against, so a scrape can
+see which window is in force and a rule can compare
+`healthcheck_cert_expiry_days` against it instead of hardcoding
+a copy of the config; omitted when no expiry was recorded, same
+as the days and warning gauges beside it),
 `healthcheck_latency_ms` (summary
 with `quantile="0.5" / "0.95" / "0.99"` in ms over the configured
 window (24 hours by default — see `latency_p95_window_hours`
@@ -2613,8 +2620,36 @@ make test   # python3 -m unittest discover -s tests -v
   so a Prometheus rule can watch the warning state the dashboard
   and `GET /api/status` show without re-deriving each endpoint's
   window — done in 0.119.0.
+- [x] `healthcheck_cert_expiry_warn_days` gauge in `GET /metrics`:
+  each endpoint's `cert_expiry_warn_days` window (30 by default),
+  omitted with no recorded expiry — the threshold twin of the
+  warning gauge, so a scrape can see which window the warning
+  state was judged against instead of assuming the default —
+  done in 0.120.0.
 
 ## Changelog
+
+- **0.120.0** — `healthcheck_cert_expiry_warn_days` gauge in
+  `GET /metrics`: auditing the boolean states for gauge coverage
+  (up, latency p95/p99 alerts, SLA breach, and — since 0.119.0 —
+  cert expiry warning all have one) left the cert threshold
+  itself invisible to a scrape: the countdown and the warning
+  were series, but not the `cert_expiry_warn_days` window the
+  warning is judged against, so a Prometheus rule comparing
+  `healthcheck_cert_expiry_days` against a threshold had to
+  hardcode a copy of each endpoint's config and could drift
+  from the window the monitor actually alerts on. The gauge
+  renders the window in force (30 by default; fractional
+  windows render as configured) beside the days and warning
+  gauges, with the same omission rule — no recorded expiry
+  (plain http/tcp, never checked, unreadable peer certificate)
+  means no threshold series either, even when a window is
+  configured. Honest limits: it is the configured threshold
+  only — no alerted-at timestamp series; that stays in
+  `GET /api/status` and `--cert-expiry-report`. Next: propose
+  the next real thing from the project's purpose (not
+  `GET /healthz` filtering — liveness is about the monitor,
+  not an endpoint).
 
 - **0.119.0** — `healthcheck_cert_expiry_warning` gauge in
   `GET /metrics`: the latency p95/p99 alerts and the SLA breach

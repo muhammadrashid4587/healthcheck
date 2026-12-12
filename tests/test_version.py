@@ -28,7 +28,7 @@ class VersionFlagTests(unittest.TestCase):
         self.assertEqual(out.strip(), f"healthcheck {__version__}")
 
     def test_version_matches_package_version(self):
-        self.assertEqual(__version__, "0.119.0")
+        self.assertEqual(__version__, "0.120.0")
 
     def test_version_needs_no_config_file(self):
         # A deploy script asks the installed healthcheck what version
