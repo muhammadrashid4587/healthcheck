@@ -1991,6 +1991,23 @@ def render_metrics(history, endpoints, now=None,
       instead of hardcoding a copy of each endpoint's config.
       It names the configured spacing only, not when the next
       check is due.
+    - ``healthcheck_expect_status`` (gauge): the endpoint's
+      ``expect_status`` itself — the exact HTTP status code a
+      check must return before it counts as UP, from the same
+      config value ``GET /api/status`` reads as
+      ``expect_status``, so the gauge and the API can never
+      disagree. Omitted when the endpoint sets no expected
+      status — it then accepts any 2xx/3xx, so there is no
+      single code to report, exactly as the API reports
+      ``null`` there (and for TCP endpoints, which have no
+      HTTP status at all) — but present whenever one is
+      configured, even with no checks recorded: the expected
+      code is config, not a reading, like
+      ``healthcheck_check_interval_seconds``, so a scrape can
+      see which endpoints assert on an exact code (e.g. 204)
+      instead of hardcoding a copy of each endpoint's config.
+      It names the expected code only, not the code the last
+      check actually returned.
     - ``healthcheck_checks_total`` (counter): total checks that ran,
       split by ``result="success"`` / ``"failure"``. Skipped and
       maintenance checks never ran and are not counted; an
@@ -2342,6 +2359,16 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_check_interval_seconds'
             f'{{name="{_prom_label(ep["name"])}"}} {interval}')
+    lines.append("# HELP healthcheck_expect_status Exact HTTP status "
+                 "code the endpoint must return (its expect_status).")
+    lines.append("# TYPE healthcheck_expect_status gauge")
+    for ep in endpoints:
+        expect_status = ep.get("expect_status")
+        if expect_status is None:
+            continue
+        lines.append(
+            f'healthcheck_expect_status'
+            f'{{name="{_prom_label(ep["name"])}"}} {expect_status}')
     lines.append("# HELP healthcheck_checks_total Total checks that ran, "
                  "by result.")
     lines.append("# TYPE healthcheck_checks_total counter")

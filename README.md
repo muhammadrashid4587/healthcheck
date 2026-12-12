@@ -1504,6 +1504,21 @@ interval is config, not a reading — so a scrape can see
 which endpoints run off-cadence and how often instead of
 hardcoding a copy of each endpoint's config; it names the
 configured spacing only, not when the next check is due),
+and `healthcheck_expect_status` (gauge, the endpoint's
+`expect_status` itself — the exact HTTP status code a check
+must return before it counts as UP, from the same config
+value `GET /api/status` reads as `expect_status`, so the
+gauge and the API can never disagree; omitted when the
+endpoint sets no expected status, since it then accepts any
+2xx/3xx and there is no single code to report, exactly as
+the API reports `null` there — and for TCP endpoints, which
+have no HTTP status at all — but present whenever one is
+configured, even with no checks recorded, since the expected
+code is config, not a reading — so a scrape can see which
+endpoints assert on an exact code, e.g. 204, instead of
+hardcoding a copy of each endpoint's config; it names the
+expected code only, not the code the last check actually
+returned),
 and `healthcheck_consecutive_failures` (gauge, how many failed
 checks in a row the endpoint has right now — the same run
 `down_since` starts from, so the gauge and the outage clock can
@@ -2817,8 +2832,42 @@ make test   # python3 -m unittest discover -s tests -v
   scrape can see which endpoints run off-cadence and how
   often instead of hardcoding a copy of the config — done
   in 0.131.0.
+- [x] `healthcheck_expect_status` gauge in `GET /metrics`:
+  each endpoint's configured `expect_status`, omitted when
+  it accepts any 2xx/3xx (and for TCP endpoints) but present
+  even with no checks recorded — so a scrape can see which
+  endpoints assert on an exact HTTP code instead of
+  hardcoding a copy of the config — done in 0.132.0.
 
 ## Changelog
+
+- **0.132.0** — `healthcheck_expect_status` gauge in
+  `GET /metrics`: the gauge 0.131.0 promised. An endpoint
+  can assert on an exact HTTP status (`expect_status`, e.g.
+  204 for a health endpoint that never returns 200), and
+  `GET /api/status` reports it, but no series carried it,
+  so a scrape could not see which endpoints assert on an
+  exact code, or which code, without hardcoding a copy of
+  each endpoint's config, which drifts the moment the
+  config changes. The gauge carries the configured code
+  itself, matching the value `GET /api/status` reads as
+  `expect_status`, so the gauge and the API can never
+  disagree. Omitted when the endpoint sets no expected
+  status — it then accepts any 2xx/3xx, so there is no
+  single code to report, exactly as the API reports `null`
+  there, and for TCP endpoints, which have no HTTP status
+  at all — but present whenever one is configured, even
+  with no checks recorded: the expected code is config, not
+  a reading, like `healthcheck_check_interval_seconds`, so
+  the assertion is visible from the first scrape;
+  `?endpoint=NAME` scopes it like every other series.
+  Honest limits: it names the expected code only — the code
+  the last check actually returned (`status_code` in the
+  API) is not a series of its own yet, so a rule cannot yet
+  compare expected against actual in Prometheus alone.
+  Next: a `healthcheck_status_code` gauge — the actual
+  code is a reading the API reports but no series carries
+  either, and it is the natural twin of this one.
 
 - **0.131.0** — `healthcheck_check_interval_seconds` gauge in
   `GET /metrics`: the gauge 0.130.0 promised. An endpoint
