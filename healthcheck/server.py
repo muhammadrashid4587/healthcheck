@@ -2048,6 +2048,21 @@ def render_metrics(history, endpoints, now=None,
       never-checked endpoint is 0, so the series is safe to
       alert on. The bounded history can truncate a very long
       past, so it counts the retries still recorded.
+    - ``healthcheck_last_checked_timestamp_seconds`` (gauge):
+      epoch seconds when the endpoint's most recent recorded
+      round ran, from the same history entry ``GET /api/status``
+      reads as ``last_checked_at``, so the gauge and the API can
+      never disagree — a rule can alert on
+      ``time() - healthcheck_last_checked_timestamp_seconds``
+      growing past a few check intervals, catching a monitor
+      that stopped checking an endpoint while its last reading
+      still shows UP. Present for every recorded round,
+      skipped and maintenance included, exactly as the API
+      reports ``last_checked_at`` for them (the round was
+      recorded even though the check itself never ran);
+      omitted only when the endpoint was never checked, exactly
+      as the API reports ``null`` there — no data is not a
+      timestamp, and a 0 would read as checked in 1970.
     - ``healthcheck_cert_expiry_days`` (gauge): whole days until
       the endpoint's TLS certificate expires (negative when
       expired). Omitted for endpoints with no recorded expiry —
@@ -2433,6 +2448,19 @@ def render_metrics(history, endpoints, now=None,
         name = _prom_label(ep["name"])
         lines.append(f'healthcheck_retries_total{{name="{name}"}} '
                      f"{history.retries_total(ep['name'])}")
+    lines.append("# HELP healthcheck_last_checked_timestamp_seconds "
+                 "Epoch seconds when the most recent recorded "
+                 "check round ran.")
+    lines.append("# TYPE healthcheck_last_checked_timestamp_seconds "
+                 "gauge")
+    for ep in endpoints:
+        cur = history.current(ep["name"])
+        if cur is None:
+            continue
+        lines.append(
+            f'healthcheck_last_checked_timestamp_seconds'
+            f'{{name="{_prom_label(ep["name"])}"}} '
+            f'{cur["checked_at"]}')
     return "\n".join(lines) + "\n"
 
 

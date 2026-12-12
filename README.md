@@ -1460,7 +1460,20 @@ scrape and a rule can `rate()` it to warn on rising flakiness
 before it confirms down; always present, even at 0, like
 `healthcheck_checks_total`, so a never-checked endpoint is 0 and
 the series is safe to alert on; the bounded history can truncate
-a very long past, so it counts the retries still recorded), and
+a very long past, so it counts the retries still recorded),
+`healthcheck_last_checked_timestamp_seconds` (gauge, epoch
+seconds when the endpoint's most recent recorded round ran,
+from the same history entry `GET /api/status` reads as
+`last_checked_at`, so the gauge and the API can never
+disagree — a rule can alert on
+`time() - healthcheck_last_checked_timestamp_seconds`
+growing past a few check intervals, catching a monitor that
+stopped checking while its last reading still shows UP;
+present for every recorded round, skipped and maintenance
+included, exactly as the API reports `last_checked_at` for
+them, and omitted only when never checked, exactly as the
+API reports `null` there — no data is not a timestamp, and a
+0 would read as checked in 1970), and
 `healthcheck_sla_breach` (gauge, 1 when the endpoint is below
 its `sla_target` in the current calendar month, 0 when it meets
 it — from the same `sla_report` row `GET /api/status` reads as
@@ -2873,8 +2886,43 @@ make test   # python3 -m unittest discover -s tests -v
   present even at 0 — so a flapping endpoint's recovered
   blips stay visible to a scrape and a rule can `rate()` it
   — done in 0.134.0.
+- [x] `healthcheck_last_checked_timestamp_seconds` gauge in
+  `GET /metrics`: epoch seconds of the most recent recorded
+  round, omitted only when never checked — so a rule can
+  alert on a stale monitor that stopped checking while its
+  last reading still shows UP — done in 0.135.0.
 
 ## Changelog
+
+- **0.135.0** — `healthcheck_last_checked_timestamp_seconds`
+  gauge in `GET /metrics`: the gauge 0.134.0 promised. When
+  the most recent check ran is a reading the API reports
+  (`last_checked_at` in `GET /api/status`) but no series
+  carried, so a scrape could not alert on a stale monitor
+  that stopped checking an endpoint while its last reading
+  still shows UP. The gauge carries the most recent entry's
+  `checked_at` itself, from the same history entry the API
+  reads, so the gauge and the API can never disagree, and a
+  rule can alert on
+  `time() - healthcheck_last_checked_timestamp_seconds`
+  growing past a few check intervals (compare
+  `healthcheck_check_interval_seconds`). Present for every
+  recorded round, skipped and maintenance included, exactly
+  as the API reports `last_checked_at` for them — the round
+  was recorded even though the check itself never ran — and
+  omitted only when never checked, exactly as the API
+  reports `null` there, since no data is not a timestamp and
+  a 0 would read as checked in 1970; `?endpoint=NAME` scopes
+  it like every other series. Honest limits: it timestamps
+  the recorded round, not a successful probe, so a skipped
+  or maintenance endpoint keeps a fresh timestamp while no
+  real check runs — read it beside `healthcheck_skipped` /
+  `healthcheck_maintenance`. Next: a `healthcheck_retries`
+  gauge — retries spent on the most recent check is a
+  reading the API reports (`retries`) but, unlike its
+  `healthcheck_retries_total` twin, no series carries, so a
+  scrape cannot see whether the latest check only passed on
+  its retry.
 
 - **0.134.0** — `healthcheck_retries_total` counter in
   `GET /metrics`: the counter 0.133.0 promised. Retries spent
