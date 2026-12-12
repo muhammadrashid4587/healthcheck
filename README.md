@@ -1465,7 +1465,19 @@ default to report, but present whenever one is configured, even
 with no counted checks this month, since the target is config,
 not a reading — so a rule can compare the month's uptime
 against it instead of hardcoding a copy of each endpoint's
-config), and `healthcheck_consecutive_failures` (gauge, how many failed
+config), and `healthcheck_max_latency_ms` (gauge, the
+endpoint's `max_latency_ms` latency budget itself — the
+slowest a single check may answer before it counts as DOWN,
+from the same config value `GET /api/status` reads as
+`max_latency_ms`, so the gauge and the API can never
+disagree; omitted when the endpoint sets no budget, since
+there is no default to report, but present whenever one is
+configured, even with no recorded latencies, since the
+budget is config, not a reading — so a rule can compare a
+latency series against it instead of hardcoding a copy of
+each endpoint's config; it is a per-check budget, unlike the
+windowed p95/p99 threshold gauges), and
+`healthcheck_consecutive_failures` (gauge, how many failed
 checks in a row the endpoint has right now — the same run
 `down_since` starts from, so the gauge and the outage clock can
 never disagree; always present, even at 0, so a Prometheus
@@ -2759,8 +2771,40 @@ make test   # python3 -m unittest discover -s tests -v
   this month — the target twin of the SLA breach gauge, so
   a rule can compare the month's uptime against it instead
   of hardcoding a copy of the config — done in 0.128.0.
+- [x] `healthcheck_max_latency_ms` gauge in `GET /metrics`:
+  each endpoint's configured `max_latency_ms` latency
+  budget, omitted with no budget but present even with no
+  recorded latencies — so a rule can compare a latency
+  series against the per-check budget instead of hardcoding
+  a copy of the config — done in 0.129.0.
 
 ## Changelog
+
+- **0.129.0** — `healthcheck_max_latency_ms` gauge in
+  `GET /metrics`: the gauge 0.128.0 promised. The
+  per-endpoint latency budget (`max_latency_ms`) decides
+  whether a single slow check counts as DOWN, and
+  `GET /api/status` reports it, but no series carried it,
+  so a Prometheus rule had to hardcode a copy of each
+  endpoint's budget, which drifts the moment the config
+  changes. The gauge carries the configured budget itself,
+  matching the value `GET /api/status` reads as
+  `max_latency_ms`, so the gauge and the API can never
+  disagree. Omitted when the endpoint sets no budget —
+  there is no default to report — but present whenever one
+  is configured, even with no recorded latencies: the
+  budget is config, not a reading, like
+  `healthcheck_latency_p95_threshold_ms`, so the comparison
+  has its right-hand side from the first scrape;
+  `?endpoint=NAME` scopes it like every other series.
+  Honest limits: it names the per-check budget only — how
+  often checks actually breached it is not a series of its
+  own (a breach is a failed check, counted in
+  `healthcheck_checks_total`), and it is not a windowed
+  percentile like the p95/p99 thresholds. Next: a
+  `healthcheck_alert_cooldown_seconds` gauge — the
+  re-page cooldown is config the API reports but no series
+  carries either.
 
 - **0.128.0** — `healthcheck_sla_target` gauge in
   `GET /metrics`: the gauge 0.127.0 promised.

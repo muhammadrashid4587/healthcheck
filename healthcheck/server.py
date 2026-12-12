@@ -1942,6 +1942,21 @@ def render_metrics(history, endpoints, now=None,
       like ``healthcheck_latency_p95_threshold_ms``, so a rule
       can compare the month's uptime against it instead of
       hardcoding a copy of each endpoint's config.
+    - ``healthcheck_max_latency_ms`` (gauge): the endpoint's
+      ``max_latency_ms`` latency budget itself — the slowest a
+      single check may answer before it counts as DOWN, from
+      the same config value ``GET /api/status`` reads as
+      ``max_latency_ms``, so the gauge and the API can never
+      disagree. Omitted when the endpoint sets no budget —
+      there is no default to report — but present whenever one
+      is configured, even with no recorded latencies: the
+      budget is config, not a reading, like
+      ``healthcheck_latency_p95_threshold_ms``, so a rule can
+      compare a latency series against it instead of
+      hardcoding a copy of each endpoint's config. It is a
+      per-check budget, not a windowed percentile: the p95/p99
+      threshold gauges beside it judge the window, this one
+      judges each check.
     - ``healthcheck_checks_total`` (counter): total checks that ran,
       split by ``result="success"`` / ``"failure"``. Skipped and
       maintenance checks never ran and are not counted; an
@@ -2260,6 +2275,17 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_sla_target'
             f'{{name="{_prom_label(ep["name"])}"}} {target}')
+    lines.append("# HELP healthcheck_max_latency_ms Latency budget "
+                 "in ms a single check may not exceed before it "
+                 "counts as down (its max_latency_ms).")
+    lines.append("# TYPE healthcheck_max_latency_ms gauge")
+    for ep in endpoints:
+        budget = ep.get("max_latency_ms")
+        if budget is None:
+            continue
+        lines.append(
+            f'healthcheck_max_latency_ms'
+            f'{{name="{_prom_label(ep["name"])}"}} {budget}')
     lines.append("# HELP healthcheck_checks_total Total checks that ran, "
                  "by result.")
     lines.append("# TYPE healthcheck_checks_total counter")
