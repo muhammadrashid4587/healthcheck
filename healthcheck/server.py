@@ -1857,6 +1857,15 @@ def render_metrics(history, endpoints, now=None,
       expired). Omitted for endpoints with no recorded expiry —
       plain http / tcp, never checked, or a check that could not
       read the peer certificate — no data is not an expiry.
+    - ``healthcheck_cert_expiry_warning`` (gauge): 1 when the
+      endpoint's TLS certificate expires within its
+      ``cert_expiry_warn_days`` window (30 by default; an
+      already-expired certificate counts), 0 when it is outside
+      it — from the same ``cert_expiring_soon`` GET /api/status
+      reads as ``cert_expiry_warning``, with the same per-endpoint
+      window, so the gauge and the API can never disagree.
+      Omitted when no expiry was recorded — no data is not a
+      warning (and not an all-clear either).
     """
     lines = []
     lines.append("# HELP healthcheck_up Whether the endpoint is "
@@ -1904,6 +1913,22 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_cert_expiry_days'
             f'{{name="{_prom_label(ep["name"])}"}} {days}')
+    lines.append("# HELP healthcheck_cert_expiry_warning Whether the "
+                 "endpoint's TLS certificate expires within its "
+                 "cert_expiry_warn_days window (1) or outside it (0).")
+    lines.append("# TYPE healthcheck_cert_expiry_warning gauge")
+    for ep in endpoints:
+        expires_at = history.cert_expiry(ep["name"])
+        if expires_at is None:
+            continue
+        warn_days = ep.get("cert_expiry_warn_days")
+        if warn_days is None:
+            warn_days = DEFAULT_CERT_EXPIRY_WARN_DAYS
+        warning = cert_expiring_soon(expires_at, warn_days, now=ref)
+        lines.append(
+            f'healthcheck_cert_expiry_warning'
+            f'{{name="{_prom_label(ep["name"])}"}} '
+            f"{1 if warning else 0}")
     lines.append("# HELP healthcheck_uptime_ratio Share of checks that "
                  "were up (all-time).")
     lines.append("# TYPE healthcheck_uptime_ratio gauge")

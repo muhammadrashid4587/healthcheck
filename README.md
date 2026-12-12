@@ -1396,8 +1396,16 @@ figures `GET /api/status` reports as `downtime_24h_seconds` /
 the API can never disagree; always present, even at 0, so a
 Prometheus server can alert when the 30-day downtime passes a
 budget),
-(gauge, whole days until the endpoint's TLS certificate expires —
-negative when expired, omitted when no expiry was recorded),
+`healthcheck_cert_expiry_days` (gauge, whole days until the
+endpoint's TLS certificate expires — negative when expired,
+omitted when no expiry was recorded),
+`healthcheck_cert_expiry_warning` (gauge, 1 when the certificate
+expires within the endpoint's `cert_expiry_warn_days` window —
+30 by default, an already-expired certificate counts — 0 when
+outside it, from the same `cert_expiring_soon` `GET /api/status`
+reads as `cert_expiry_warning`, so the gauge and the API can
+never disagree; omitted when no expiry was recorded — no data
+is not a warning, and not an all-clear either),
 `healthcheck_latency_ms` (summary
 with `quantile="0.5" / "0.95" / "0.99"` in ms over the configured
 window (24 hours by default — see `latency_p95_window_hours`
@@ -2597,8 +2605,41 @@ make test   # python3 -m unittest discover -s tests -v
   counted checks this month — the SLA twin of the latency alert
   gauges, so a Prometheus rule can watch the monthly breach the
   dashboard and `GET /api/status` show — done in 0.118.0.
+- [x] `healthcheck_cert_expiry_warning` gauge in `GET /metrics`:
+  1 when an endpoint's TLS certificate expires within its
+  `cert_expiry_warn_days` window (30 by default; expired counts),
+  0 when outside it, omitted with no recorded expiry — the
+  boolean twin of the `healthcheck_cert_expiry_days` countdown,
+  so a Prometheus rule can watch the warning state the dashboard
+  and `GET /api/status` show without re-deriving each endpoint's
+  window — done in 0.119.0.
 
 ## Changelog
+
+- **0.119.0** — `healthcheck_cert_expiry_warning` gauge in
+  `GET /metrics`: the latency p95/p99 alerts and the SLA breach
+  all had boolean Prometheus gauges (1 when breaching, 0 when
+  inside), and cert expiry had the raw
+  `healthcheck_cert_expiry_days` countdown, but the warning state
+  itself — inside the endpoint's own `cert_expiry_warn_days`
+  window, the boolean `GET /api/status` reports as
+  `cert_expiry_warning` and the webhook pages on — had no series,
+  so a Prometheus rule had to re-derive each endpoint's window
+  from the days gauge and could drift from the window the monitor
+  actually alerts on. The gauge reads the same
+  `cert_expiring_soon` the API reads, with the same per-endpoint
+  window (30 by default; an already-expired certificate counts,
+  and exactly at the window edge warns), so the gauge and the
+  API can never disagree. Omitted when no expiry was recorded —
+  plain http/tcp, never checked, or an unreadable peer
+  certificate — no data is not a warning, and not an all-clear
+  either, same as the days gauge beside it. Honest limits: it is
+  the current warning state only, like the other alert gauges —
+  no warn-days or alerted-at timestamp series; those stay in
+  `GET /api/status` and `--cert-expiry-report`. Next: propose
+  the next real thing from the project's purpose (not
+  `GET /healthz` filtering — liveness is about the monitor,
+  not an endpoint).
 
 - **0.118.0** — `healthcheck_sla_breach` gauge in
   `GET /metrics`: the p95 and p99 latency alerts both had
