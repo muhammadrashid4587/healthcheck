@@ -1455,7 +1455,17 @@ its `sla_target` in the current calendar month, 0 when it meets
 it — from the same `sla_report` row `GET /api/status` reads as
 `sla_breach`, so the gauge and the API can never disagree;
 omitted with no target or no counted checks this month — no data
-is not a breach), and `healthcheck_consecutive_failures` (gauge, how many failed
+is not a breach), and `healthcheck_sla_target` (gauge, the
+endpoint's `sla_target` itself, as the configured percentage —
+99.9, not a 0-1 ratio — the target the breach gauge is judged
+against, from the same config value `GET /api/status` reads as
+`sla_target`, so the gauge and the API can never disagree;
+omitted when the endpoint sets no target, since there is no
+default to report, but present whenever one is configured, even
+with no counted checks this month, since the target is config,
+not a reading — so a rule can compare the month's uptime
+against it instead of hardcoding a copy of each endpoint's
+config), and `healthcheck_consecutive_failures` (gauge, how many failed
 checks in a row the endpoint has right now — the same run
 `down_since` starts from, so the gauge and the outage clock can
 never disagree; always present, even at 0, so a Prometheus
@@ -2743,8 +2753,40 @@ make test   # python3 -m unittest discover -s tests -v
   see which window the latency summary and both latency
   alerts are judged over instead of assuming the default —
   done in 0.127.0.
+- [x] `healthcheck_sla_target` gauge in `GET /metrics`: each
+  endpoint's configured `sla_target` percentage, omitted
+  with no target but present even with no counted checks
+  this month — the target twin of the SLA breach gauge, so
+  a rule can compare the month's uptime against it instead
+  of hardcoding a copy of the config — done in 0.128.0.
 
 ## Changelog
+
+- **0.128.0** — `healthcheck_sla_target` gauge in
+  `GET /metrics`: the gauge 0.127.0 promised.
+  `healthcheck_sla_breach` says whether the endpoint is
+  below its target in the current calendar month, but the
+  target itself was not a series, so a Prometheus rule had
+  to hardcode a copy of each endpoint's `sla_target`, which
+  drifts the moment the config changes. The gauge carries
+  the configured percentage itself — 99.9, not a 0-1 ratio,
+  matching the value `GET /api/status` reads as
+  `sla_target`, so the gauge and the API can never
+  disagree. Omitted when the endpoint sets no target —
+  there is no default to report — but present whenever one
+  is configured, even with no counted checks this month:
+  the target is config, not a reading, like
+  `healthcheck_latency_p95_threshold_ms`, so the comparison
+  has its right-hand side from the first scrape even while
+  the breach gauge beside it is omitted for no data;
+  `?endpoint=NAME` scopes it like every other series.
+  Honest limits: it names the target only — the month's
+  uptime itself is still not a series (the
+  `healthcheck_uptime_ratio` gauges are rolling windows,
+  not the calendar month the SLA is judged over). Next: a
+  `healthcheck_max_latency_ms` gauge — the per-endpoint
+  latency budget is config the API reports but no series
+  carries either.
 
 - **0.127.0** — `healthcheck_latency_p95_window_hours` gauge in
   `GET /metrics`: the gauge 0.126.0 promised. The threshold

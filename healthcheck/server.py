@@ -1930,6 +1930,18 @@ def render_metrics(history, endpoints, now=None,
       and the API can never disagree. Omitted when the endpoint
       has no target or no counted checks this month — no data is
       not a breach.
+    - ``healthcheck_sla_target`` (gauge): the endpoint's
+      ``sla_target`` itself, as the configured percentage (99.9,
+      not a 0-1 ratio) — the target the breach gauge above is
+      judged against, from the same config value
+      ``GET /api/status`` reads as ``sla_target``, so the gauge
+      and the API can never disagree. Omitted when the endpoint
+      sets no target — there is no default to report — but
+      present whenever one is configured, even with no counted
+      checks this month: the target is config, not a reading,
+      like ``healthcheck_latency_p95_threshold_ms``, so a rule
+      can compare the month's uptime against it instead of
+      hardcoding a copy of each endpoint's config.
     - ``healthcheck_checks_total`` (counter): total checks that ran,
       split by ``result="success"`` / ``"failure"``. Skipped and
       maintenance checks never ran and are not counted; an
@@ -2237,6 +2249,17 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_sla_breach{{name="{name}"}} '
             f"{0 if met else 1}")
+    lines.append("# HELP healthcheck_sla_target Uptime percentage "
+                 "the endpoint must meet in a calendar month (its "
+                 "sla_target).")
+    lines.append("# TYPE healthcheck_sla_target gauge")
+    for ep in endpoints:
+        target = ep.get("sla_target")
+        if target is None:
+            continue
+        lines.append(
+            f'healthcheck_sla_target'
+            f'{{name="{_prom_label(ep["name"])}"}} {target}')
     lines.append("# HELP healthcheck_checks_total Total checks that ran, "
                  "by result.")
     lines.append("# TYPE healthcheck_checks_total counter")
