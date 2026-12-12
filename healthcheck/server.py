@@ -1832,6 +1832,14 @@ def render_metrics(history, endpoints, now=None,
       the gauge and the API can never disagree. Omitted when the
       endpoint has no threshold or no recorded latencies in the
       window — no data is not a breach.
+    - ``healthcheck_sla_breach`` (gauge): 1 when the endpoint is
+      below its ``sla_target`` in the current calendar month, 0
+      when it meets it — from the same ``sla_report`` row
+      ``GET /api/status`` reads as ``sla_breach`` (the month pinned
+      by ``now``, like ``endpoint_sla_breach_text``), so the gauge
+      and the API can never disagree. Omitted when the endpoint
+      has no target or no counted checks this month — no data is
+      not a breach.
     - ``healthcheck_checks_total`` (counter): total checks that ran,
       split by ``result="success"`` / ``"failure"``. Skipped and
       maintenance checks never ran and are not counted; an
@@ -1993,6 +2001,21 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_latency_p99_alert{{name="{name}"}} '
             f"{1 if state['alert'] else 0}")
+    lines.append("# HELP healthcheck_sla_breach Whether the "
+                 "endpoint is below its sla_target in the current "
+                 "calendar month (1) or meets it (0).")
+    lines.append("# TYPE healthcheck_sla_breach gauge")
+    current = time.localtime(ref)
+    sla_rows = {row["name"]: row for row in sla_report(
+        history, endpoints, current.tm_year, current.tm_mon)}
+    for ep in endpoints:
+        met = sla_rows.get(ep["name"], {}).get("met")
+        if met is None:
+            continue
+        name = _prom_label(ep["name"])
+        lines.append(
+            f'healthcheck_sla_breach{{name="{name}"}} '
+            f"{0 if met else 1}")
     lines.append("# HELP healthcheck_checks_total Total checks that ran, "
                  "by result.")
     lines.append("# TYPE healthcheck_checks_total counter")

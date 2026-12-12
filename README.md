@@ -561,7 +561,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   endpoint's own `webhook` wins), so the breach is paged while
   the month is still running, not only when someone prints the
   report; the breach and when it was alerted show on the
-  dashboard and in `GET /api/status`. `--sla-alert [YYYY-MM]`
+  dashboard and in `GET /api/status`, and as a
+  `healthcheck_sla_breach` gauge (1 when below target this
+  month, 0 when meeting it, omitted with no target or no
+  counted checks this month) in `GET /metrics`. `--sla-alert [YYYY-MM]`
   fires the same alerts once from the command line and exits,
   for a cron job or a manual check; `--endpoint NAME` scopes
   it to one endpoint — only that endpoint is evaluated, so
@@ -1404,7 +1407,12 @@ split by `result="success"` / `"failure"`), and
 per endpoint — runs of consecutive confirmed-down checks — from
 the same grouping the incident lists use, so the counter and the
 lists can never disagree; always present, even at 0), and
-`healthcheck_consecutive_failures` (gauge, how many failed
+`healthcheck_sla_breach` (gauge, 1 when the endpoint is below
+its `sla_target` in the current calendar month, 0 when it meets
+it — from the same `sla_report` row `GET /api/status` reads as
+`sla_breach`, so the gauge and the API can never disagree;
+omitted with no target or no counted checks this month — no data
+is not a breach), and `healthcheck_consecutive_failures` (gauge, how many failed
 checks in a row the endpoint has right now — the same run
 `down_since` starts from, so the gauge and the outage clock can
 never disagree; always present, even at 0, so a Prometheus
@@ -2583,8 +2591,37 @@ make test   # python3 -m unittest discover -s tests -v
   threshold or no data — the p95 twin of the p99 alert gauge, so
   a Prometheus rule can watch both latency alerts — done in
   0.117.0.
+- [x] `healthcheck_sla_breach` gauge in `GET /metrics`: 1 when
+  an endpoint is below its `sla_target` in the current calendar
+  month, 0 when it meets it, omitted with no target or no
+  counted checks this month — the SLA twin of the latency alert
+  gauges, so a Prometheus rule can watch the monthly breach the
+  dashboard and `GET /api/status` show — done in 0.118.0.
 
 ## Changelog
+
+- **0.118.0** — `healthcheck_sla_breach` gauge in
+  `GET /metrics`: the p95 and p99 latency alerts both had
+  Prometheus gauges (1 when breaching, 0 when inside), but the
+  SLA breach — the oldest alert of the three, shown on the
+  dashboard and in `GET /api/status`, sectioned in the digest,
+  and paged by webhook — had no series at all, so a Prometheus
+  rule could watch a latency breach while the monthly SLA
+  breach was invisible to a scrape. The gauge reads the same
+  `sla_report` row the API reports as `sla_breach`, for the
+  calendar month pinned by the scrape time (the same rule
+  `endpoint_sla_breach_text` uses), so the gauge and the API
+  can never disagree. Omitted when the endpoint has no
+  `sla_target` or no counted checks this month — no data is
+  not a breach, same as the latency gauges, and last month's
+  breach does not carry into this month's series. Honest
+  limits: it is the current month's breach state only, like
+  the latency gauges — no shortfall series and no
+  alerted-at timestamp series; the shortfall stays in
+  `GET /api/status` and `--sla-report`. Next: propose the
+  next real thing from the project's purpose (not
+  `GET /healthz` filtering — liveness is about the monitor,
+  not an endpoint).
 
 - **0.117.0** — `healthcheck_latency_p95_alert` gauge in
   `GET /metrics`: the p99 latency alert had a Prometheus gauge
