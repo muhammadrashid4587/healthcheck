@@ -1957,6 +1957,23 @@ def render_metrics(history, endpoints, now=None,
       per-check budget, not a windowed percentile: the p95/p99
       threshold gauges beside it judge the window, this one
       judges each check.
+    - ``healthcheck_alert_cooldown_seconds`` (gauge): the
+      endpoint's ``alert_cooldown_s`` re-page cooldown itself —
+      the seconds between pages while an outage stays DOWN,
+      from the same config value ``GET /api/status`` reads as
+      ``alert_cooldown_s`` (its own, else the config's global
+      one, already resolved onto the endpoint), so the gauge
+      and the API can never disagree. Omitted when no cooldown
+      is configured — there is no default to report, and no
+      cooldown means one page per outage — but present whenever
+      one is configured, even with no checks recorded: the
+      cooldown is config, not a reading, like
+      ``healthcheck_max_latency_ms``, so a scrape can see the
+      re-page cadence in force instead of hardcoding a copy of
+      each endpoint's config. It names the configured spacing
+      only, not the countdown to the next page — that is
+      ``alert_cooldown_remaining_s`` in the API, a reading that
+      moves with the clock.
     - ``healthcheck_checks_total`` (counter): total checks that ran,
       split by ``result="success"`` / ``"failure"``. Skipped and
       maintenance checks never ran and are not counted; an
@@ -2286,6 +2303,17 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_max_latency_ms'
             f'{{name="{_prom_label(ep["name"])}"}} {budget}')
+    lines.append("# HELP healthcheck_alert_cooldown_seconds Seconds "
+                 "between pages while the endpoint stays down (its "
+                 "alert_cooldown_s).")
+    lines.append("# TYPE healthcheck_alert_cooldown_seconds gauge")
+    for ep in endpoints:
+        cooldown = ep.get("alert_cooldown_s")
+        if cooldown is None:
+            continue
+        lines.append(
+            f'healthcheck_alert_cooldown_seconds'
+            f'{{name="{_prom_label(ep["name"])}"}} {cooldown}')
     lines.append("# HELP healthcheck_checks_total Total checks that ran, "
                  "by result.")
     lines.append("# TYPE healthcheck_checks_total counter")

@@ -1477,6 +1477,19 @@ budget is config, not a reading — so a rule can compare a
 latency series against it instead of hardcoding a copy of
 each endpoint's config; it is a per-check budget, unlike the
 windowed p95/p99 threshold gauges), and
+`healthcheck_alert_cooldown_seconds` (gauge, the endpoint's
+`alert_cooldown_s` re-page cooldown itself — the seconds
+between pages while an outage stays DOWN, from the same
+config value `GET /api/status` reads as `alert_cooldown_s`,
+so the gauge and the API can never disagree; omitted when no
+cooldown is configured, since there is no default to report
+and no cooldown means one page per outage, but present
+whenever one is configured, even with no checks recorded,
+since the cooldown is config, not a reading — so a scrape
+can see the re-page cadence in force instead of hardcoding a
+copy of each endpoint's config; it names the configured
+spacing only, not the countdown to the next page, which is
+`alert_cooldown_remaining_s` in the API), and
 `healthcheck_consecutive_failures` (gauge, how many failed
 checks in a row the endpoint has right now — the same run
 `down_since` starts from, so the gauge and the outage clock can
@@ -2777,8 +2790,41 @@ make test   # python3 -m unittest discover -s tests -v
   recorded latencies — so a rule can compare a latency
   series against the per-check budget instead of hardcoding
   a copy of the config — done in 0.129.0.
+- [x] `healthcheck_alert_cooldown_seconds` gauge in
+  `GET /metrics`: each endpoint's configured
+  `alert_cooldown_s` re-page cooldown, omitted with no
+  cooldown but present even with no checks recorded — so a
+  scrape can see the re-page cadence in force instead of
+  hardcoding a copy of the config — done in 0.130.0.
 
 ## Changelog
+
+- **0.130.0** — `healthcheck_alert_cooldown_seconds` gauge in
+  `GET /metrics`: the gauge 0.129.0 promised. The re-page
+  cooldown (`alert_cooldown_s`) decides how often a
+  still-down endpoint pages again, and `GET /api/status`
+  reports it, but no series carried it, so a scrape could
+  not see the re-page cadence in force without hardcoding a
+  copy of each endpoint's config, which drifts the moment
+  the config changes. The gauge carries the configured
+  cooldown itself, matching the value `GET /api/status`
+  reads as `alert_cooldown_s` (its own, else the config's
+  global one, already resolved onto the endpoint), so the
+  gauge and the API can never disagree. Omitted when no
+  cooldown is configured — there is no default to report,
+  and no cooldown means one page per outage — but present
+  whenever one is configured, even with no checks recorded:
+  the cooldown is config, not a reading, like
+  `healthcheck_max_latency_ms`, so the cadence is visible
+  from the first scrape; `?endpoint=NAME` scopes it like
+  every other series. Honest limits: it names the
+  configured spacing only — the countdown to the next page
+  is not a series (that is `alert_cooldown_remaining_s` in
+  the API, a reading that moves with the clock), and how
+  many pages an outage actually sent is not counted either.
+  Next: a `healthcheck_check_interval_seconds` gauge — the
+  per-endpoint check interval is config the API reports but
+  no series carries either.
 
 - **0.129.0** — `healthcheck_max_latency_ms` gauge in
   `GET /metrics`: the gauge 0.128.0 promised. The
