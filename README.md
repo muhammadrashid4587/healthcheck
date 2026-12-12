@@ -1502,6 +1502,19 @@ is a default to report — so a scrape can tell a clean
 `healthcheck_retries` 0, first attempt passed with retries
 armed, from a disabled one where no retry was ever going to
 run, instead of hardcoding a copy of each endpoint's config),
+`healthcheck_depends_on` (info-style gauge, 1 with a
+`depends_on` label naming the endpoint that must be UP for
+this one to be checked at all, from the same config value
+`GET /api/status` reads as `depends_on`, so the gauge and
+the API can never disagree; present whenever a dependency
+is configured, even with no checks recorded, since it is
+config, not a reading, and omitted when the endpoint
+declares none, exactly as the API reports `null` there —
+there is no dependency to name, and an empty label would
+read as one — so a scrape seeing `healthcheck_skipped` 1
+can tell which dependency to blame, and join against that
+dependency's own series, instead of hardcoding a copy of
+each endpoint's config),
 and `healthcheck_sla_breach` (gauge, 1 when the endpoint is below
 its `sla_target` in the current calendar month, 0 when it meets
 it — from the same `sla_report` row `GET /api/status` reads as
@@ -2928,8 +2941,40 @@ make test   # python3 -m unittest discover -s tests -v
   `retry_on_failure`, always present) — so a scrape can tell
   a clean `healthcheck_retries` 0 from a disabled one — done
   in 0.137.0.
+- [x] `healthcheck_depends_on` info-style gauge in
+  `GET /metrics`: 1 with a `depends_on` label naming the
+  endpoint that must be UP for this one to be checked,
+  omitted when none is declared but present even with no
+  checks recorded — so a scrape seeing `healthcheck_skipped`
+  1 can tell which dependency to blame — done in 0.138.0.
 
 ## Changelog
+
+- **0.138.0** — `healthcheck_depends_on` info-style gauge in
+  `GET /metrics`: the gauge 0.137.0 promised. Which endpoint
+  each endpoint depends on was config no series carried, so a
+  scrape seeing `healthcheck_skipped` 1 knew a dependency was
+  not UP but could not tell which one to blame without
+  hardcoding a copy of the config. The gauge is 1 with a
+  `depends_on` label naming the dependency — the same config
+  value `GET /api/status` reads as `depends_on`, so the gauge
+  and the API can never disagree, and a rule can join it
+  against the dependency's own `healthcheck_up` /
+  `healthcheck_skipped` series to follow a skip chain. Present
+  whenever a dependency is configured, even with no checks
+  recorded: it is config, not a reading. Omitted when the
+  endpoint declares none, exactly as the API reports `null`
+  there — there is no dependency to name, and an empty label
+  would read as one; `?endpoint=NAME` scopes it like every
+  other series. Honest limits: it names the declared
+  dependency, not whether that dependency is currently up —
+  read it beside `healthcheck_skipped` and the dependency's
+  own series for that — and it is the config in force now, so
+  a history recorded under a different dependency still reads
+  under today's. Next: a `healthcheck_method` info-style
+  gauge — the HTTP method an endpoint is checked with is
+  config no series carries, so a scrape cannot tell a HEAD
+  check from a GET one without hardcoding the config.
 
 - **0.137.0** — `healthcheck_retry_on_failure` gauge in
   `GET /metrics`: the gauge 0.136.0 promised. A

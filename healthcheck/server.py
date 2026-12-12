@@ -2103,6 +2103,19 @@ def render_metrics(history, endpoints, now=None,
       armed) from a disabled one (no retry was ever going to
       run) instead of hardcoding a copy of each endpoint's
       config.
+    - ``healthcheck_depends_on`` (info-style gauge): 1 with a
+      ``depends_on`` label naming the endpoint that must be UP
+      for this one to be checked at all — the same config value
+      ``GET /api/status`` reads as ``depends_on``, so the gauge
+      and the API can never disagree, and a scrape seeing
+      ``healthcheck_skipped`` 1 can tell which dependency to
+      blame (and join against that dependency's own series)
+      instead of hardcoding a copy of each endpoint's config.
+      Present whenever a dependency is configured, even with no
+      checks recorded, since it is config, not a reading;
+      omitted when the endpoint declares none, exactly as the
+      API reports ``null`` there — there is no dependency to
+      name, and an empty label would read as one.
     - ``healthcheck_cert_expiry_days`` (gauge): whole days until
       the endpoint's TLS certificate expires (negative when
       expired). Omitted for endpoints with no recorded expiry —
@@ -2524,6 +2537,18 @@ def render_metrics(history, endpoints, now=None,
             f'healthcheck_retry_on_failure'
             f'{{name="{_prom_label(ep["name"])}"}} '
             f"{1 if ep.get('retry_on_failure', True) else 0}")
+    lines.append("# HELP healthcheck_depends_on The endpoint "
+                 "this one depends on, named in the depends_on "
+                 "label (1 when a dependency is configured).")
+    lines.append("# TYPE healthcheck_depends_on gauge")
+    for ep in endpoints:
+        depends_on = ep.get("depends_on")
+        if not depends_on:
+            continue
+        lines.append(
+            f'healthcheck_depends_on'
+            f'{{name="{_prom_label(ep["name"])}",'
+            f'depends_on="{_prom_label(depends_on)}"}} 1')
     return "\n".join(lines) + "\n"
 
 
