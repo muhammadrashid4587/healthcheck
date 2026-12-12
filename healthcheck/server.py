@@ -1910,6 +1910,18 @@ def render_metrics(history, endpoints, now=None,
       ``healthcheck_latency_ms{quantile="0.99"} >
       healthcheck_latency_p99_threshold_ms``) instead of
       hardcoding a copy of each endpoint's config.
+    - ``healthcheck_latency_p95_window_hours`` (gauge): the
+      window in hours the latency summary and both latency
+      alert gauges above are judged over — the endpoint's own
+      ``latency_p95_window_hours`` when it sets one, else the
+      configured default (24 by default), resolved through the
+      same ``endpoint_p95_window_hours`` helper ``GET
+      /api/status`` reads as ``latency_p95_window_hours``, so
+      the gauge and the API can never disagree. Always present,
+      like ``healthcheck_alert_threshold`` — the window is
+      config, not a reading, so a never-checked endpoint still
+      carries it — so a scrape can see which window is in
+      force instead of assuming the default.
     - ``healthcheck_sla_breach`` (gauge): 1 when the endpoint is
       below its ``sla_target`` in the current calendar month, 0
       when it meets it — from the same ``sla_report`` row
@@ -2198,6 +2210,18 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_latency_p99_threshold_ms'
             f'{{name="{_prom_label(ep["name"])}"}} {threshold}')
+    lines.append("# HELP healthcheck_latency_p95_window_hours "
+                 "Lookback window in hours the endpoint's latency "
+                 "summary and p95/p99 alerts are judged over (its "
+                 "latency_p95_window_hours, the configured "
+                 "default otherwise).")
+    lines.append("# TYPE healthcheck_latency_p95_window_hours gauge")
+    for ep in endpoints:
+        window = endpoint_p95_window_hours(
+            ep, latency_p95_window_hours)
+        lines.append(
+            f'healthcheck_latency_p95_window_hours'
+            f'{{name="{_prom_label(ep["name"])}"}} {window}')
     lines.append("# HELP healthcheck_sla_breach Whether the "
                  "endpoint is below its sla_target in the current "
                  "calendar month (1) or meets it (0).")

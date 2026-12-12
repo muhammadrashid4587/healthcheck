@@ -1492,7 +1492,17 @@ there is no default to report, but present whenever one is
 configured, even with no recorded latencies in the window,
 since the threshold is config, not a reading — so a rule can
 compare `healthcheck_latency_ms{quantile="0.99"}` against it
-instead of hardcoding a copy of each endpoint's config). The same
+instead of hardcoding a copy of each endpoint's config),
+and `healthcheck_latency_p95_window_hours` (gauge, the window
+in hours the latency summary and both latency alert gauges are
+judged over — the endpoint's own `latency_p95_window_hours`
+when it sets one, else the configured default, 24 by default,
+resolved through the same helper `GET /api/status` reads as
+`latency_p95_window_hours`, so the gauge and the API can never
+disagree; always present, since the window is config, not a
+reading — a never-checked endpoint still carries it — so a
+scrape can see which window is in force instead of assuming
+the default). The same
 exclusion rules apply as everywhere else: skipped and maintenance
 checks never ran, so they are omitted from the up gauge and the
 totals and carry no latency; a failure below the flap threshold
@@ -2726,8 +2736,36 @@ make test   # python3 -m unittest discover -s tests -v
   of the p99 alert gauge, so a rule can compare the windowed
   p99 against it instead of hardcoding a copy of the config —
   done in 0.126.0.
+- [x] `healthcheck_latency_p95_window_hours` gauge in
+  `GET /metrics`: each endpoint's effective latency window
+  (its own `latency_p95_window_hours`, else the configured
+  default, 24 by default), always present — so a scrape can
+  see which window the latency summary and both latency
+  alerts are judged over instead of assuming the default —
+  done in 0.127.0.
 
 ## Changelog
+
+- **0.127.0** — `healthcheck_latency_p95_window_hours` gauge in
+  `GET /metrics`: the gauge 0.126.0 promised. The threshold
+  gauges say what the windowed p95/p99 are judged against,
+  but the window they are judged over was not a series, so a
+  scrape could not tell whether a latency series covered the
+  default 24 hours, a configured default, or an endpoint's
+  own `latency_p95_window_hours` override. The gauge carries
+  the effective window — the endpoint's override when it sets
+  one, else the configured default — resolved through the
+  same `endpoint_p95_window_hours` helper `GET /api/status`
+  reads as `latency_p95_window_hours`, so the gauge and the
+  API can never disagree. Always present, like
+  `healthcheck_alert_threshold`: the window is config, not a
+  reading, so a never-checked endpoint still carries it;
+  `?endpoint=NAME` scopes it like every other series. Honest
+  limits: it names the window only — how many samples fell
+  inside it is the summary's `_count`. Next: a
+  `healthcheck_sla_target` gauge — `healthcheck_sla_breach`
+  says whether the endpoint is below its target, but the
+  target itself has no series either.
 
 - **0.126.0** — `healthcheck_latency_p99_threshold_ms` gauge in
   `GET /metrics`: the gauge 0.125.0 promised.
