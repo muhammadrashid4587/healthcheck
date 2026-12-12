@@ -1490,7 +1490,21 @@ can see the re-page cadence in force instead of hardcoding a
 copy of each endpoint's config; it names the configured
 spacing only, not the countdown to the next page, which is
 `alert_cooldown_remaining_s` in the API), and
-`healthcheck_consecutive_failures` (gauge, how many failed
+`healthcheck_check_interval_seconds` (gauge, the endpoint's
+own `check_interval_s` itself — the seconds between checks
+of that endpoint when it runs on its own cadence instead of
+the global `interval_seconds`, from the same config value
+`GET /api/status` reads as `check_interval_s`, so the gauge
+and the API can never disagree; omitted when the endpoint
+sets no interval of its own, since it then uses the global
+interval, which `/metrics` is not given, exactly as the API
+reports `null` there, but present whenever one is
+configured, even with no checks recorded, since the
+interval is config, not a reading — so a scrape can see
+which endpoints run off-cadence and how often instead of
+hardcoding a copy of each endpoint's config; it names the
+configured spacing only, not when the next check is due),
+and `healthcheck_consecutive_failures` (gauge, how many failed
 checks in a row the endpoint has right now — the same run
 `down_since` starts from, so the gauge and the outage clock can
 never disagree; always present, even at 0, so a Prometheus
@@ -2796,8 +2810,41 @@ make test   # python3 -m unittest discover -s tests -v
   cooldown but present even with no checks recorded — so a
   scrape can see the re-page cadence in force instead of
   hardcoding a copy of the config — done in 0.130.0.
+- [x] `healthcheck_check_interval_seconds` gauge in
+  `GET /metrics`: each endpoint's own configured
+  `check_interval_s`, omitted when it uses the global
+  interval but present even with no checks recorded — so a
+  scrape can see which endpoints run off-cadence and how
+  often instead of hardcoding a copy of the config — done
+  in 0.131.0.
 
 ## Changelog
+
+- **0.131.0** — `healthcheck_check_interval_seconds` gauge in
+  `GET /metrics`: the gauge 0.130.0 promised. An endpoint
+  with its own `check_interval_s` runs on its own cadence
+  instead of the global `interval_seconds`, and
+  `GET /api/status` reports it, but no series carried it,
+  so a scrape could not see which endpoints run off-cadence
+  or how often without hardcoding a copy of each endpoint's
+  config, which drifts the moment the config changes. The
+  gauge carries the configured interval itself, matching the
+  value `GET /api/status` reads as `check_interval_s`, so
+  the gauge and the API can never disagree. Omitted when
+  the endpoint sets no interval of its own — it then uses
+  the global interval, which `/metrics` is not given,
+  exactly as the API reports `null` there — but present
+  whenever one is configured, even with no checks recorded:
+  the interval is config, not a reading, like
+  `healthcheck_alert_cooldown_seconds`, so the cadence is
+  visible from the first scrape; `?endpoint=NAME` scopes it
+  like every other series. Honest limits: endpoints on the
+  global interval carry no series (the global value is not
+  plumbed into `/metrics`), and the gauge names the
+  configured spacing only, not when the next check is due.
+  Next: a `healthcheck_expect_status` gauge — the expected
+  HTTP status is config the API reports but no series
+  carries either.
 
 - **0.130.0** — `healthcheck_alert_cooldown_seconds` gauge in
   `GET /metrics`: the gauge 0.129.0 promised. The re-page

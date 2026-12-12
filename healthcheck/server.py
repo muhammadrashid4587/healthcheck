@@ -1974,6 +1974,23 @@ def render_metrics(history, endpoints, now=None,
       only, not the countdown to the next page — that is
       ``alert_cooldown_remaining_s`` in the API, a reading that
       moves with the clock.
+    - ``healthcheck_check_interval_seconds`` (gauge): the
+      endpoint's own ``check_interval_s`` itself — the seconds
+      between checks of that endpoint when it runs on its own
+      cadence instead of the global ``interval_seconds``, from
+      the same config value ``GET /api/status`` reads as
+      ``check_interval_s``, so the gauge and the API can never
+      disagree. Omitted when the endpoint sets no interval of
+      its own — it then uses the global interval, which
+      ``render_metrics`` is not given, exactly as the API
+      reports ``null`` there — but present whenever one is
+      configured, even with no checks recorded: the interval
+      is config, not a reading, like
+      ``healthcheck_alert_cooldown_seconds``, so a scrape can
+      see which endpoints run off-cadence and how often
+      instead of hardcoding a copy of each endpoint's config.
+      It names the configured spacing only, not when the next
+      check is due.
     - ``healthcheck_checks_total`` (counter): total checks that ran,
       split by ``result="success"`` / ``"failure"``. Skipped and
       maintenance checks never ran and are not counted; an
@@ -2314,6 +2331,17 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_alert_cooldown_seconds'
             f'{{name="{_prom_label(ep["name"])}"}} {cooldown}')
+    lines.append("# HELP healthcheck_check_interval_seconds Seconds "
+                 "between checks of the endpoint on its own cadence "
+                 "(its check_interval_s).")
+    lines.append("# TYPE healthcheck_check_interval_seconds gauge")
+    for ep in endpoints:
+        interval = ep.get("check_interval_s")
+        if interval is None:
+            continue
+        lines.append(
+            f'healthcheck_check_interval_seconds'
+            f'{{name="{_prom_label(ep["name"])}"}} {interval}')
     lines.append("# HELP healthcheck_checks_total Total checks that ran, "
                  "by result.")
     lines.append("# TYPE healthcheck_checks_total counter")
