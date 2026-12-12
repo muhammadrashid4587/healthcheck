@@ -1379,7 +1379,15 @@ page sources" section below the endpoint table.
 `GET /metrics` returns the same data in Prometheus text format, for
 scraping: `healthcheck_up` (gauge, 1 when the endpoint is currently
 UP, 0 when DOWN — omitted for a never-checked, SKIPPED, or
-maintenance endpoint), `healthcheck_down_seconds` (gauge, seconds
+maintenance endpoint), `healthcheck_maintenance` (gauge, 1 when
+the endpoint's latest recorded round was a maintenance window —
+the same flag `GET /api/status` reads as status MAINTENANCE — 0
+when the latest round was up, down, or skipped, so a scrape can
+tell a deliberately paused endpoint, whose `healthcheck_up`
+series is omitted, from a skipped one or from no data, and a
+rule can suppress or annotate alerts during the window; omitted
+when never checked — no data is not maintenance),
+`healthcheck_down_seconds` (gauge, seconds
 the endpoint has been down — 0 when up, counted from the first
 failed check in the current run, unconfirmed ones included;
 omitted for a never-checked, SKIPPED, or maintenance endpoint),
@@ -2626,8 +2634,37 @@ make test   # python3 -m unittest discover -s tests -v
   warning gauge, so a scrape can see which window the warning
   state was judged against instead of assuming the default —
   done in 0.120.0.
+- [x] `healthcheck_maintenance` gauge in `GET /metrics`: 1 when
+  an endpoint's latest recorded round was a maintenance window,
+  0 when it was up, down, or skipped, omitted when never
+  checked — so a scrape can tell a deliberately paused endpoint
+  (whose `healthcheck_up` series is omitted) from a skipped one
+  or from no data — done in 0.121.0.
 
 ## Changelog
+
+- **0.121.0** — `healthcheck_maintenance` gauge in
+  `GET /metrics`: auditing the boolean states for gauge coverage
+  (up, latency p95/p99 alerts, SLA breach, cert expiry warning
+  all have one) left the two non-up/down endpoint states with
+  none: `healthcheck_up` is omitted for a MAINTENANCE endpoint
+  exactly as for a SKIPPED or never-checked one, so a scrape
+  could not tell a deliberately paused endpoint from a skipped
+  one or from no data at all, and no Prometheus rule could
+  suppress or annotate alerts during a maintenance window. The
+  gauge reads the same `maintenance` flag on the latest recorded
+  round that `GET /api/status` reads as status MAINTENANCE —
+  1 in maintenance, 0 when the latest round was up, down, or
+  skipped — so the gauge and the API can never disagree, and
+  the first real check after the window flips it back to 0.
+  Omitted when the endpoint was never checked — no data is not
+  maintenance, and not an all-clear either, same as the other
+  boolean gauges. Honest limits: it is the latest recorded
+  round's state, like the dashboard status — an endpoint whose
+  window has started but whose next round has not run yet still
+  reads 0 until that round records it; no window schedule
+  series. Next: the `healthcheck_skipped` twin, completing the
+  boolean-state audit.
 
 - **0.120.0** — `healthcheck_cert_expiry_warn_days` gauge in
   `GET /metrics`: auditing the boolean states for gauge coverage

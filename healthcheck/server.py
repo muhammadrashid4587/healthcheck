@@ -1776,6 +1776,17 @@ def render_metrics(history, endpoints, now=None,
       reading, so it is omitted — no data is not a 0. A failure
       below the flap threshold still shows UP, same as the
       dashboard.
+    - ``healthcheck_maintenance`` (gauge): 1 when the endpoint's
+      latest recorded round was a maintenance window (the check
+      never ran — the same ``maintenance`` flag ``GET /api/status``
+      reads as status MAINTENANCE), 0 when the latest round was
+      anything else (up, down, or skipped), so a scrape can tell
+      an endpoint deliberately paused for maintenance — whose
+      ``healthcheck_up`` series is omitted — from one that is
+      skipped or simply has no reading, and a rule can suppress
+      or annotate alerts during the window. Omitted when the
+      endpoint was never checked — no data is not maintenance,
+      and not an all-clear either.
     - ``healthcheck_down_seconds`` (gauge): seconds the endpoint
       has been down, 0 when it is up. An endpoint that was never
       checked, is currently SKIPPED, or is in maintenance has no
@@ -1887,6 +1898,17 @@ def render_metrics(history, endpoints, now=None,
             continue
         up = 1 if (cur["ok"] or cur.get("unconfirmed", False)) else 0
         lines.append(f'healthcheck_up{{name="{_prom_label(ep["name"])}"}} {up}')
+    lines.append("# HELP healthcheck_maintenance Whether the endpoint's "
+                 "latest round was a maintenance window (1) or not (0).")
+    lines.append("# TYPE healthcheck_maintenance gauge")
+    for ep in endpoints:
+        cur = history.current(ep["name"])
+        if cur is None:
+            continue
+        lines.append(
+            f'healthcheck_maintenance'
+            f'{{name="{_prom_label(ep["name"])}"}} '
+            f"{1 if cur.get('maintenance', False) else 0}")
     lines.append("# HELP healthcheck_down_seconds Seconds the endpoint "
                  "has been down (0 when up).")
     lines.append("# TYPE healthcheck_down_seconds gauge")
