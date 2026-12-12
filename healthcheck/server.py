@@ -1787,6 +1787,19 @@ def render_metrics(history, endpoints, now=None,
       or annotate alerts during the window. Omitted when the
       endpoint was never checked — no data is not maintenance,
       and not an all-clear either.
+    - ``healthcheck_skipped`` (gauge): 1 when the endpoint's
+      latest recorded round was skipped because its
+      ``depends_on`` dependency was not UP (the check never ran —
+      the same ``skipped`` flag ``GET /api/status`` reads as
+      status SKIPPED), 0 when the latest round was anything else
+      (up, down, or maintenance), so a scrape can tell an
+      endpoint blocked on a dependency — whose
+      ``healthcheck_up`` series is omitted — from one in
+      maintenance or simply with no reading, and a rule can
+      alert on the dependency instead of paging for every
+      dependent behind it. Omitted when the endpoint was never
+      checked — no data is not skipped, and not an all-clear
+      either.
     - ``healthcheck_down_seconds`` (gauge): seconds the endpoint
       has been down, 0 when it is up. An endpoint that was never
       checked, is currently SKIPPED, or is in maintenance has no
@@ -1909,6 +1922,18 @@ def render_metrics(history, endpoints, now=None,
             f'healthcheck_maintenance'
             f'{{name="{_prom_label(ep["name"])}"}} '
             f"{1 if cur.get('maintenance', False) else 0}")
+    lines.append("# HELP healthcheck_skipped Whether the endpoint's "
+                 "latest round was skipped because its dependency "
+                 "was not up (1) or not (0).")
+    lines.append("# TYPE healthcheck_skipped gauge")
+    for ep in endpoints:
+        cur = history.current(ep["name"])
+        if cur is None:
+            continue
+        lines.append(
+            f'healthcheck_skipped'
+            f'{{name="{_prom_label(ep["name"])}"}} '
+            f"{1 if cur.get('skipped', False) else 0}")
     lines.append("# HELP healthcheck_down_seconds Seconds the endpoint "
                  "has been down (0 when up).")
     lines.append("# TYPE healthcheck_down_seconds gauge")

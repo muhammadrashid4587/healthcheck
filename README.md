@@ -1387,6 +1387,15 @@ tell a deliberately paused endpoint, whose `healthcheck_up`
 series is omitted, from a skipped one or from no data, and a
 rule can suppress or annotate alerts during the window; omitted
 when never checked — no data is not maintenance),
+`healthcheck_skipped` (gauge, 1 when the endpoint's latest
+recorded round was skipped because its `depends_on` dependency
+was not UP — the same flag `GET /api/status` reads as status
+SKIPPED — 0 when the latest round was up, down, or maintenance,
+so a scrape can tell an endpoint blocked on a dependency, whose
+`healthcheck_up` series is omitted, from a paused one or from no
+data, and a rule can alert on the dependency instead of paging
+for every dependent behind it; omitted when never checked — no
+data is not skipped),
 `healthcheck_down_seconds` (gauge, seconds
 the endpoint has been down — 0 when up, counted from the first
 failed check in the current run, unconfirmed ones included;
@@ -2640,8 +2649,43 @@ make test   # python3 -m unittest discover -s tests -v
   checked — so a scrape can tell a deliberately paused endpoint
   (whose `healthcheck_up` series is omitted) from a skipped one
   or from no data — done in 0.121.0.
+- [x] `healthcheck_skipped` gauge in `GET /metrics`: 1 when an
+  endpoint's latest recorded round was skipped because its
+  `depends_on` dependency was not UP, 0 when it was up, down, or
+  maintenance, omitted when never checked — so a scrape can tell
+  an endpoint blocked on a dependency (whose `healthcheck_up`
+  series is omitted) from a paused one or from no data, and a
+  rule can alert on the dependency instead of every dependent —
+  done in 0.122.0.
 
 ## Changelog
+
+- **0.122.0** — `healthcheck_skipped` gauge in `GET /metrics`:
+  the twin 0.121.0 promised, completing the boolean-state audit.
+  Up, the latency p95/p99 alerts, SLA breach, cert expiry
+  warning, and maintenance all had gauges, but SKIPPED — the
+  last non-up/down endpoint state — had none: `healthcheck_up`
+  is omitted for a skipped endpoint exactly as for a maintenance
+  or never-checked one, so a scrape could not tell an endpoint
+  blocked on a down dependency from a deliberately paused one
+  or from no data at all, and no Prometheus rule could alert on
+  the dependency instead of paging for every dependent behind
+  it. The gauge reads the same `skipped` flag on the latest
+  recorded round that `GET /api/status` reads as status
+  SKIPPED — 1 when skipped, 0 when the latest round was up,
+  down, or maintenance — so the gauge and the API can never
+  disagree, and the first real check after the dependency
+  recovers flips it back to 0. Omitted when the endpoint was
+  never checked — no data is not skipped, and not an all-clear
+  either, same as the other boolean gauges; `?endpoint=NAME`
+  scopes it like every other series. Honest limits: it is the
+  latest recorded round's state, like the dashboard status —
+  no `depends_on` label naming the blocking dependency and no
+  skipped-since timestamp series; those stay in
+  `GET /api/status`. Next: the `healthcheck_unconfirmed` gauge —
+  a failure below the flap threshold still reads UP in
+  `healthcheck_up`, so a scrape cannot see an endpoint
+  accumulating unconfirmed failures before it confirms down.
 
 - **0.121.0** — `healthcheck_maintenance` gauge in
   `GET /metrics`: auditing the boolean states for gauge coverage
