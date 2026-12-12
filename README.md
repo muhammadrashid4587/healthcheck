@@ -1473,7 +1473,22 @@ present for every recorded round, skipped and maintenance
 included, exactly as the API reports `last_checked_at` for
 them, and omitted only when never checked, exactly as the
 API reports `null` there — no data is not a timestamp, and a
-0 would read as checked in 1970), and
+0 would read as checked in 1970),
+`healthcheck_retries` (gauge, retries spent on the endpoint's
+most recent recorded check — 1 when a first-attempt failure was
+retried, whether the retry recovered so the check recorded UP
+or failed too so it recorded DOWN, 0 when the first attempt
+decided it — from the same history entry `GET /api/status`
+reads as `retries`, so the gauge and the API can never
+disagree, and a scrape can see whether the latest check only
+passed on its retry while `healthcheck_up` still reads 1; it
+is the latest check only, not the running sum — that is
+`healthcheck_retries_total` above; present for every recorded
+round, skipped and maintenance included at 0 since no check
+ran and no retry was spent, exactly as the API reports
+`retries` for them, and omitted only when never checked,
+exactly as the API reports `null` there — no data is not a
+clean first attempt), and
 `healthcheck_sla_breach` (gauge, 1 when the endpoint is below
 its `sla_target` in the current calendar month, 0 when it meets
 it — from the same `sla_report` row `GET /api/status` reads as
@@ -2891,8 +2906,45 @@ make test   # python3 -m unittest discover -s tests -v
   round, omitted only when never checked — so a rule can
   alert on a stale monitor that stopped checking while its
   last reading still shows UP — done in 0.135.0.
+- [x] `healthcheck_retries` gauge in `GET /metrics`: retries
+  spent on the most recent recorded check, omitted only when
+  never checked — so a scrape can see whether the latest
+  check only passed on its retry — done in 0.136.0.
 
 ## Changelog
+
+- **0.136.0** — `healthcheck_retries` gauge in `GET /metrics`:
+  the gauge 0.135.0 promised. Retries spent on the most recent
+  check is a reading the API reports (`retries` in
+  `GET /api/status`) but, unlike its
+  `healthcheck_retries_total` twin, no series carried, so a
+  scrape could not see whether the latest check only passed
+  on its retry while `healthcheck_up` still reads 1. The gauge
+  carries the most recent entry's `retries` itself — 1 when a
+  first-attempt failure was retried, whether the retry
+  recovered (recorded UP) or failed too (recorded DOWN), 0
+  when the first attempt decided it — from the same history
+  entry the API reads, so the gauge and the API can never
+  disagree. It is the latest check only, not the running sum;
+  that stays `healthcheck_retries_total`. Present for every
+  recorded round, skipped and maintenance included at 0 (no
+  check ran, so no retry was spent), exactly as the API
+  reports `retries` for them, and omitted only when never
+  checked, exactly as the API reports `null` there, since no
+  data is not a clean first attempt; entries recorded before
+  retries existed read as 0, and `?endpoint=NAME` scopes it
+  like every other series. Honest limits: it says nothing
+  about whether retries are even enabled for the endpoint —
+  a 0 can mean a clean first attempt or retries switched off
+  — and with at most one retry per check it is a 0/1 reading,
+  not a count of attempts. Next: a
+  `healthcheck_retry_on_failure` gauge — whether retries are
+  enabled for the endpoint (its effective `retry_on_failure`,
+  per-endpoint over global over the default, with
+  `--no-retry-on-failure` winning) is config no series
+  carries, so a scrape cannot tell a clean 0 from a disabled
+  one.
+
 
 - **0.135.0** — `healthcheck_last_checked_timestamp_seconds`
   gauge in `GET /metrics`: the gauge 0.134.0 promised. When

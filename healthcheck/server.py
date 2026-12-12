@@ -2063,6 +2063,24 @@ def render_metrics(history, endpoints, now=None,
       omitted only when the endpoint was never checked, exactly
       as the API reports ``null`` there — no data is not a
       timestamp, and a 0 would read as checked in 1970.
+    - ``healthcheck_retries`` (gauge): retries spent on the
+      endpoint's most recent recorded check — 1 when a
+      first-attempt failure was retried (whether the retry
+      recovered, recording UP, or failed too, recording DOWN),
+      0 when the first attempt decided it — from the same
+      history entry ``GET /api/status`` reads as ``retries``,
+      so the gauge and the API can never disagree, and a
+      scrape can see whether the latest check only passed on
+      its retry while ``healthcheck_up`` still reads 1. It is
+      the latest check only, not the running sum — that is
+      ``healthcheck_retries_total`` above. Present for every
+      recorded round, skipped and maintenance included (0:
+      no check ran, so no retry was spent), exactly as the API
+      reports ``retries`` for them; omitted only when the
+      endpoint was never checked, exactly as the API reports
+      ``null`` there — no data is not a clean first attempt.
+      Entries recorded before retries existed carry no key and
+      read as 0, like everywhere else retries are read.
     - ``healthcheck_cert_expiry_days`` (gauge): whole days until
       the endpoint's TLS certificate expires (negative when
       expired). Omitted for endpoints with no recorded expiry —
@@ -2461,6 +2479,19 @@ def render_metrics(history, endpoints, now=None,
             f'healthcheck_last_checked_timestamp_seconds'
             f'{{name="{_prom_label(ep["name"])}"}} '
             f'{cur["checked_at"]}')
+    lines.append("# HELP healthcheck_retries Retries spent on "
+                 "the most recent recorded check (1 when a "
+                 "first-attempt failure was retried, 0 when the "
+                 "first attempt decided it).")
+    lines.append("# TYPE healthcheck_retries gauge")
+    for ep in endpoints:
+        cur = history.current(ep["name"])
+        if cur is None:
+            continue
+        lines.append(
+            f'healthcheck_retries'
+            f'{{name="{_prom_label(ep["name"])}"}} '
+            f"{cur.get('retries', 0)}")
     return "\n".join(lines) + "\n"
 
 
