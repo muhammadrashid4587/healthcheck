@@ -2133,6 +2133,28 @@ def render_metrics(history, endpoints, now=None,
       confirmed-down checks are one incident, and skipped,
       unconfirmed, and maintenance rounds neither start
       nor end one, inheriting ``sla_report``'s grouping.
+    - ``healthcheck_sla_downtime_seconds`` (gauge): how
+      much confirmed outage time fell inside the current
+      calendar month, in seconds — the
+      ``downtime_seconds`` of the same ``sla_report`` row
+      the other SLA gauges read (the month pinned by
+      ``now``), so the gauge and the SLA report can never
+      disagree, and a scrape can size this month's
+      downtime directly instead of only counting its
+      incidents (``healthcheck_sla_incidents``) or reading
+      the rolling-window ``healthcheck_downtime_seconds_*``
+      series, which judge different windows than the
+      calendar month the SLA is judged on. Always present,
+      target or not — 0 is itself the reading (no outage
+      time fell inside this month yet, exactly as the
+      report's ``downtime_seconds`` is 0.0 there, not
+      null), so a rule can alert on any downtime this
+      month without first checking whether the series
+      exists. An outage that began last month counts only
+      its overlap with this month, and one still open
+      accrues to the month's end, inheriting
+      ``sla_report``'s clipping; skipped, unconfirmed, and
+      maintenance rounds neither start nor end an outage.
     - ``healthcheck_max_latency_ms`` (gauge): the endpoint's
       ``max_latency_ms`` latency budget itself — the slowest a
       single check may answer before it counts as DOWN, from
@@ -2785,6 +2807,16 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_sla_incidents'
             f'{{name="{_prom_label(ep["name"])}"}} {incidents}')
+    lines.append("# HELP healthcheck_sla_downtime_seconds Confirmed "
+                 "outage time in seconds that fell inside this "
+                 "calendar month (0 when none yet).")
+    lines.append("# TYPE healthcheck_sla_downtime_seconds gauge")
+    for ep in endpoints:
+        downtime = sla_rows.get(ep["name"], {}).get(
+            "downtime_seconds", 0.0)
+        lines.append(
+            f'healthcheck_sla_downtime_seconds'
+            f'{{name="{_prom_label(ep["name"])}"}} {downtime}')
     lines.append("# HELP healthcheck_max_latency_ms Latency budget "
                  "in ms a single check may not exceed before it "
                  "counts as down (its max_latency_ms).")

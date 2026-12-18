@@ -1716,7 +1716,25 @@ series exists; an outage that began last month and
 recovered, or is still open, this month counts because it
 overlapped the month, consecutive confirmed-down checks
 are one incident, and skipped, unconfirmed, and
-maintenance rounds neither start nor end one), and
+maintenance rounds neither start nor end one),
+`healthcheck_sla_downtime_seconds` (gauge, how much
+confirmed outage time fell inside the current calendar
+month, in seconds, from the same `sla_report` row the
+other SLA gauges read, so the gauge and the SLA report
+can never disagree, and a scrape can size this month's
+downtime directly instead of only counting its incidents
+in `healthcheck_sla_incidents` — or reading the
+rolling-window `healthcheck_downtime_seconds_*` series,
+which judge different windows than the calendar month
+the SLA is judged on; always present, target or not — 0
+is itself the reading, no outage time fell inside this
+month yet, exactly as the report's `downtime_seconds`
+is 0.0 there — so a rule can alert on any downtime this
+month without first checking whether the series exists;
+an outage that began last month counts only its overlap
+with this month, one still open accrues to the month's
+end, and skipped, unconfirmed, and maintenance rounds
+neither start nor end an outage), and
 `healthcheck_max_latency_ms` (gauge, the
 endpoint's `max_latency_ms` latency budget itself — the
 slowest a single check may answer before it counts as DOWN,
@@ -3209,8 +3227,45 @@ make test   # python3 -m unittest discover -s tests -v
   month, always present (0 when none yet, target or not)
   — so a scrape can tell one long outage from many short
   ones this month — done in 0.151.0.
+- [x] `healthcheck_sla_downtime_seconds` gauge in
+  `GET /metrics`: how much confirmed outage time fell
+  inside this calendar month, always present (0 when
+  none yet, target or not) — so a scrape can size this
+  month's downtime directly — done in 0.152.0.
 
 ## Changelog
+
+- **0.152.0** — `healthcheck_sla_downtime_seconds` gauge
+  in `GET /metrics`: the gauge 0.151.0 promised. How much
+  outage time fell inside this calendar month was in the
+  `sla_report` row but no series carried it, so a scrape
+  could count this month's incidents
+  (`healthcheck_sla_incidents`) but could not size their
+  duration on the calendar month the SLA is judged on —
+  the rolling-window `healthcheck_downtime_seconds_*`
+  series judge different windows. The gauge is that
+  duration: the `downtime_seconds` of the same
+  `sla_report` row the other SLA gauges read, month
+  pinned by `now`, so the gauge and the SLA report can
+  never disagree. Always present, target or not — 0 is
+  itself the reading (no outage time fell inside this
+  month yet, exactly as the report's `downtime_seconds`
+  is 0.0 there, not null), which the tests pin — so a
+  rule can alert on any downtime this month without
+  first checking whether the series exists.
+  `?endpoint=NAME` scopes it like every other series.
+  Honest limits: an outage that began last month counts
+  only its overlap with this month, and one still open
+  accrues to the month's end rather than to the scrape
+  time, inheriting `sla_report`'s clipping — so an open
+  outage's gauge already includes the rest of the month;
+  skipped, unconfirmed, and maintenance rounds neither
+  start nor end an outage. Next: a
+  `healthcheck_sla_latency_p50_ms` gauge — this calendar
+  month's median check latency is in the same
+  `sla_report` row but no series carries it, so a scrape
+  cannot graph month-to-date latency on the window the
+  SLA is judged on.
 
 - **0.151.0** — `healthcheck_sla_incidents` gauge in
   `GET /metrics`: the gauge 0.150.0 promised. How many
