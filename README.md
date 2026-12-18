@@ -1575,6 +1575,20 @@ is left unchecked — so a scrape can tell an endpoint with a
 weekly window, where a missing check is planned, from one with
 none, which `healthcheck_maintenance` alone cannot, instead of
 hardcoding a copy of each endpoint's config),
+`healthcheck_webhook` (gauge, 1 when the endpoint declares its
+own `webhook` URL so its alerts page that channel instead of
+the global `webhook_url` — the same routing the alerters use —
+0 when it declares none and falls back to the global URL when
+one is configured, or to log lines only when none is; always
+present, even with no checks recorded and even when the value
+is 0, since it is config, not a reading, and 0 is the true
+routing exactly as an absent `webhook` key configures it, and
+omitted only for a value config load rejects, which is never
+reported as paging anywhere; only the presence is ever
+emitted, never the URL, host, path, or any token in it, which
+often carries a secret — so a scrape can tell where an
+endpoint's alerts are routed instead of hardcoding a copy of
+each endpoint's config),
 and `healthcheck_sla_breach` (gauge, 1 when the endpoint is below
 its `sla_target` in the current calendar month, 0 when it meets
 it — from the same `sla_report` row `GET /api/status` reads as
@@ -3031,8 +3045,45 @@ make test   # python3 -m unittest discover -s tests -v
   present including a true 0 — so a scrape can tell an
   endpoint with a weekly window from one with none — done
   in 0.142.0.
+- [x] `healthcheck_webhook` gauge in `GET /metrics`:
+  whether an endpoint declares its own `webhook` URL
+  (presence only, never the URL, host, path, or token),
+  always present including a true 0 — so a scrape can tell
+  where an endpoint's alerts are routed — done in 0.143.0.
 
 ## Changelog
+
+- **0.143.0** — `healthcheck_webhook` gauge in
+  `GET /metrics`: the gauge 0.142.0 promised. Whether an
+  endpoint pages its own webhook URL or falls back to the
+  global one was config no series carried, so a scrape
+  could not tell where an endpoint's alerts go without
+  hardcoding a copy of the config. The gauge is presence
+  alone, from the new `endpoint_has_own_webhook` helper:
+  1 when the endpoint declares its own `webhook`, the same
+  routing `endpoint_webhooks` builds for the alerters, 0
+  when it declares none. Always present, even with no
+  checks recorded and even when the value is 0, since it
+  is config, not a reading, and 0 is the true routing
+  exactly as an absent `webhook` key configures it;
+  omitted only for a value config load rejects (not a
+  non-empty http(s) string), which is never reported as
+  paging anywhere. Only the presence is emitted, never
+  the URL, host, path, or any token in it — a webhook URL
+  often carries a secret, so it must not reach a scrape
+  any more than it reaches the dashboard or the API,
+  neither of which shows it, which the tests pin.
+  `?endpoint=NAME` scopes it like every other series.
+  Honest limits: 0 does not say whether a global
+  `webhook_url` is configured — the metrics renderer is
+  not given it — so 0 means "global if set, log lines
+  only if not", and the gauge names the routing
+  configured now, not whether the last alert delivered.
+  Next: a `healthcheck_expect_body` gauge — whether an
+  endpoint asserts on its response body is config no
+  series carries, so a scrape cannot tell a body-checked
+  endpoint from a status-only one (presence only, never
+  the substring or pattern).
 
 - **0.142.0** — `healthcheck_maintenance_windows` gauge in
   `GET /metrics`: the gauge 0.141.0 promised. How many

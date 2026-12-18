@@ -196,6 +196,30 @@ def endpoint_maintenance_window_count(ep):
     return len(windows) if isinstance(windows, list) else None
 
 
+def endpoint_has_own_webhook(ep):
+    """Whether the endpoint pages its own webhook: 1, 0, or None.
+
+    1 when the endpoint declares its own ``webhook`` URL — its
+    alerts go to that channel instead of the global
+    ``webhook_url`` (the same routing ``endpoint_webhooks``
+    builds) — and 0 when it declares none, so its alerts fall
+    back to the global URL when one is configured and to log
+    lines only when none is. A value config load rejects (not
+    a non-empty http(s) string — see
+    ``validate_endpoint_webhooks``) reads as None, so a
+    malformed config is never reported as paging anywhere.
+    Only the presence is ever exposed: never the URL, host,
+    path, or any token in it, which often carries a secret.
+    """
+    url = ep.get("webhook")
+    if url is None:
+        return 0
+    if (isinstance(url, str) and url
+            and url.startswith(("http://", "https://"))):
+        return 1
+    return None
+
+
 def endpoint_method_text(ep):
     """The HTTP method the endpoint is checked with, or "-".
 
@@ -2213,6 +2237,24 @@ def render_metrics(history, endpoints, now=None,
       config load rejects. Only the count is emitted, never
       the days or times — those say when an endpoint is left
       unchecked, and a scrape does not need them.
+    - ``healthcheck_webhook`` (gauge): 1 when the endpoint
+      declares its own ``webhook`` URL, so its alerts page
+      that channel instead of the global ``webhook_url`` (the
+      same routing ``endpoint_webhooks`` builds), 0 when it
+      declares none and falls back to the global URL when one
+      is configured, or to log lines only when none is — so
+      a scrape can tell where an endpoint's alerts are routed
+      instead of hardcoding a copy of each endpoint's config.
+      Always present, even with no checks recorded and even
+      when the value is 0, since it is config, not a reading,
+      and 0 is the true routing exactly as an absent
+      ``webhook`` key configures it. Omitted only for a value
+      config load rejects (not a non-empty http(s) string),
+      which is never reported as paging anywhere. Only the
+      presence is emitted, never the URL, host, path, or any
+      token in it — a webhook URL often carries a secret, so
+      it must not reach a scrape any more than it reaches
+      the dashboard or the API, neither of which shows it.
     - ``healthcheck_cert_expiry_days`` (gauge): whole days until
       the endpoint's TLS certificate expires (negative when
       expired). Omitted for endpoints with no recorded expiry —
@@ -2697,6 +2739,18 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_maintenance_windows'
             f'{{name="{_prom_label(ep["name"])}"}} {count}')
+    lines.append("# HELP healthcheck_webhook Whether the endpoint "
+                 "declares its own webhook URL (1) or falls back "
+                 "to the global webhook / log lines (0); "
+                 "presence only, never the URL.")
+    lines.append("# TYPE healthcheck_webhook gauge")
+    for ep in endpoints:
+        own = endpoint_has_own_webhook(ep)
+        if own is None:
+            continue
+        lines.append(
+            f'healthcheck_webhook'
+            f'{{name="{_prom_label(ep["name"])}"}} {own}')
     return "\n".join(lines) + "\n"
 
 
