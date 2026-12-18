@@ -65,6 +65,7 @@ import html
 import io
 import json
 import math
+import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -218,6 +219,46 @@ def endpoint_has_own_webhook(ep):
             and url.startswith(("http://", "https://"))):
         return 1
     return None
+
+
+def endpoint_has_body_assertion(ep):
+    """Whether the endpoint asserts on its body: 1, 0, or None.
+
+    1 when the endpoint declares a non-empty ``expect_body``
+    substring or ``expect_body_regex`` pattern — either one
+    makes a 200 that serves the wrong body count as DOWN, so
+    both count here — and 0 when it declares neither (a
+    status-only check; TCP endpoints read 0 too), or only an
+    empty substring/pattern, which every body satisfies and
+    so asserts nothing. A declaration config load rejects —
+    a non-string value (explicit ``null`` included), a regex
+    that does not compile, either key on a non-http endpoint,
+    or either key beside a HEAD method, which carries no
+    response body (see ``validate_body_assertions`` and
+    ``validate_http_methods``) — reads as None, so a malformed
+    config is never reported as body-checked. Only the
+    presence is ever exposed: never the substring or the
+    pattern, which can carry a token or other secret.
+    """
+    keys = [key for key in ("expect_body", "expect_body_regex")
+            if key in ep]
+    if not keys:
+        return 0
+    if endpoint_type(ep) != "http":
+        return None
+    method = ep.get("method")
+    if isinstance(method, str) and method.upper() == "HEAD":
+        return None
+    values = [ep[key] for key in keys]
+    if any(not isinstance(value, str) for value in values):
+        return None
+    pattern = ep.get("expect_body_regex")
+    if pattern is not None:
+        try:
+            re.compile(pattern)
+        except re.error:
+            return None
+    return 1 if any(values) else 0
 
 
 def endpoint_method_text(ep):
@@ -2255,6 +2296,23 @@ def render_metrics(history, endpoints, now=None,
       token in it — a webhook URL often carries a secret, so
       it must not reach a scrape any more than it reaches
       the dashboard or the API, neither of which shows it.
+    - ``healthcheck_expect_body`` (gauge): 1 when the endpoint
+      asserts on its response body — a non-empty
+      ``expect_body`` substring or ``expect_body_regex``
+      pattern, either of which makes a 200 serving the wrong
+      body count as DOWN — 0 when it declares neither and the
+      check judges the status alone (TCP endpoints read 0
+      too), or only an empty substring/pattern, which every
+      body satisfies. Always present, even with no checks
+      recorded and even when the value is 0, since it is
+      config, not a reading. Omitted only for a declaration
+      config load rejects (a non-string value, a regex that
+      does not compile, either key on a non-http endpoint, or
+      either key beside a HEAD method), which is never
+      reported as body-checked. Only the presence is emitted,
+      never the substring or the pattern — either can carry
+      a token or other secret, so neither must reach a scrape
+      any more than it reaches the dashboard or the API.
     - ``healthcheck_cert_expiry_days`` (gauge): whole days until
       the endpoint's TLS certificate expires (negative when
       expired). Omitted for endpoints with no recorded expiry —
@@ -2751,6 +2809,19 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_webhook'
             f'{{name="{_prom_label(ep["name"])}"}} {own}')
+    lines.append("# HELP healthcheck_expect_body Whether the "
+                 "endpoint asserts on its response body with "
+                 "expect_body / expect_body_regex (1) or judges "
+                 "the status alone (0); presence only, never "
+                 "the substring or pattern.")
+    lines.append("# TYPE healthcheck_expect_body gauge")
+    for ep in endpoints:
+        asserted = endpoint_has_body_assertion(ep)
+        if asserted is None:
+            continue
+        lines.append(
+            f'healthcheck_expect_body'
+            f'{{name="{_prom_label(ep["name"])}"}} {asserted}')
     return "\n".join(lines) + "\n"
 
 

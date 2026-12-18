@@ -1589,6 +1589,22 @@ emitted, never the URL, host, path, or any token in it, which
 often carries a secret — so a scrape can tell where an
 endpoint's alerts are routed instead of hardcoding a copy of
 each endpoint's config),
+`healthcheck_expect_body` (gauge, 1 when the endpoint asserts
+on its response body — a non-empty `expect_body` substring or
+`expect_body_regex` pattern, either of which makes a 200
+serving the wrong body count as DOWN — 0 when it declares
+neither and the check judges the status alone, TCP endpoints
+included, or only an empty substring/pattern, which every body
+satisfies; always present, even with no checks recorded and
+even when the value is 0, since it is config, not a reading,
+and omitted only for a declaration config load rejects — a
+non-string value, a regex that does not compile, either key on
+a non-http endpoint, or either key beside a HEAD method —
+which is never reported as body-checked; only the presence is
+ever emitted, never the substring or the pattern, either of
+which can carry a token or other secret — so a scrape can tell
+a body-checked endpoint from a status-only one instead of
+hardcoding a copy of each endpoint's config),
 and `healthcheck_sla_breach` (gauge, 1 when the endpoint is below
 its `sla_target` in the current calendar month, 0 when it meets
 it — from the same `sla_report` row `GET /api/status` reads as
@@ -3050,8 +3066,50 @@ make test   # python3 -m unittest discover -s tests -v
   (presence only, never the URL, host, path, or token),
   always present including a true 0 — so a scrape can tell
   where an endpoint's alerts are routed — done in 0.143.0.
+- [x] `healthcheck_expect_body` gauge in `GET /metrics`:
+  whether an endpoint asserts on its response body
+  (`expect_body` substring or `expect_body_regex` pattern;
+  presence only, never the substring or pattern), always
+  present including a true 0 — so a scrape can tell a
+  body-checked endpoint from a status-only one — done in
+  0.144.0.
 
 ## Changelog
+
+- **0.144.0** — `healthcheck_expect_body` gauge in
+  `GET /metrics`: the gauge 0.143.0 promised. Whether an
+  endpoint asserts on its response body was config no series
+  carried, so a scrape could not tell a body-checked endpoint
+  from a status-only one without hardcoding a copy of the
+  config. The gauge is presence alone, from the new
+  `endpoint_has_body_assertion` helper: 1 when the endpoint
+  declares a non-empty `expect_body` substring or
+  `expect_body_regex` pattern — either one makes a 200
+  serving the wrong body count as DOWN, so both count — 0
+  when it declares neither, TCP endpoints included, or only
+  an empty substring/pattern, which every body satisfies and
+  so asserts nothing. Always present, even with no checks
+  recorded and even when the value is 0, since it is config,
+  not a reading; omitted only for a declaration config load
+  rejects (a non-string value, explicit `null` included, a
+  regex that does not compile, either key on a non-http
+  endpoint, or either key beside a HEAD method, which carries
+  no response body), which is never reported as body-checked.
+  Only the presence is emitted, never the substring or the
+  pattern — either can carry a token or other secret, so
+  neither must reach a scrape any more than it reaches the
+  dashboard or the API, neither of which shows it, which the
+  tests pin. `?endpoint=NAME` scopes it like every other
+  series. Honest limits: 1 does not say which assertion form
+  is configured, or whether the last body satisfied it — read
+  it beside `healthcheck_up` for that — and it names the
+  assertion configured now, not the one the most recent check
+  ran under. Next: a
+  `healthcheck_down_since_timestamp_seconds` gauge — when the
+  current outage began is in `GET /api/status` as `down_since`
+  but no series carries it, so a scrape cannot age an outage
+  (`healthcheck_consecutive_failures` counts rounds, not time)
+  without hardcoding a copy of the config.
 
 - **0.143.0** — `healthcheck_webhook` gauge in
   `GET /metrics`: the gauge 0.142.0 promised. Whether an
