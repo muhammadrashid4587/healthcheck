@@ -1562,6 +1562,19 @@ only the kind is emitted, never the URL, host, or port — so a
 scrape can tell a bare TCP connect from an HTTP check, and
 group or join series by check kind, instead of hardcoding a
 copy of each endpoint's config),
+`healthcheck_maintenance_windows` (gauge, how many recurring
+maintenance windows the endpoint declares — the length of the
+same `maintenance_windows` list `GET /api/status` reports, so
+the gauge and the API can never disagree; always present, even
+with no checks recorded and even when the count is 0, since it
+is config, not a reading, and 0 is the true count exactly as
+the API reports `[]` there, and omitted only for a non-list
+value, which config load rejects; only the count is ever
+emitted, never the days or times, which say when an endpoint
+is left unchecked — so a scrape can tell an endpoint with a
+weekly window, where a missing check is planned, from one with
+none, which `healthcheck_maintenance` alone cannot, instead of
+hardcoding a copy of each endpoint's config),
 and `healthcheck_sla_breach` (gauge, 1 when the endpoint is below
 its `sla_target` in the current calendar month, 0 when it meets
 it — from the same `sla_report` row `GET /api/status` reads as
@@ -3012,8 +3025,44 @@ make test   # python3 -m unittest discover -s tests -v
   `http` when unset, omitted for an unknown type), present
   even with no checks recorded — so a scrape can tell a
   bare TCP connect from an HTTP check — done in 0.141.0.
+- [x] `healthcheck_maintenance_windows` gauge in
+  `GET /metrics`: how many maintenance windows an endpoint
+  declares (count only, never the days or times), always
+  present including a true 0 — so a scrape can tell an
+  endpoint with a weekly window from one with none — done
+  in 0.142.0.
 
 ## Changelog
+
+- **0.142.0** — `healthcheck_maintenance_windows` gauge in
+  `GET /metrics`: the gauge 0.141.0 promised. How many
+  maintenance windows an endpoint declares was config no
+  series carried — `healthcheck_maintenance` only says
+  whether the latest round fell in one — so a scrape could
+  not tell an endpoint with a weekly window, where a
+  missing check is planned, from one with none without
+  hardcoding a copy of the config. The gauge is the count:
+  the length of the same `maintenance_windows` list
+  `GET /api/status` reports, from the same
+  `endpoint_maintenance_window_count` helper, so the gauge
+  and the API can never disagree. Always present, even
+  with no checks recorded and even when the count is 0,
+  since it is config, not a reading, and 0 is the true
+  count exactly as the API reports `[]` there; omitted
+  only for a non-list value, which config load rejects.
+  Only the count is emitted, never the days or times —
+  those say when an endpoint is left unchecked, and a
+  scrape does not need them, which the tests pin.
+  `?endpoint=NAME` scopes it like every other series.
+  Honest limits: it counts windows, not coverage — one
+  daily window and seven weekly ones can cover the same
+  hours and read very differently — and it names the
+  windows configured now, not whether the endpoint is in
+  one; read it beside `healthcheck_maintenance` for that.
+  Next: a `healthcheck_webhook` gauge — whether an
+  endpoint pages its own webhook URL or the global one is
+  config no series carries, so a scrape cannot tell where
+  an endpoint's alerts go (presence only, never the URL).
 
 - **0.141.0** — `healthcheck_type` info-style gauge in
   `GET /metrics`: the gauge 0.140.0 promised. Whether an

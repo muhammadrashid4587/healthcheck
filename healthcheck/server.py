@@ -179,6 +179,23 @@ def endpoint_type(ep):
     return kind if kind in ("http", "tcp") else None
 
 
+def endpoint_maintenance_window_count(ep):
+    """How many maintenance windows the endpoint declares, or None.
+
+    The length of the same ``maintenance_windows`` list
+    ``GET /api/status`` reports (0 when none are declared, exactly
+    as the API reports ``[]`` there). A value that is not a list —
+    which config load rejects — reads as None, so neither a count
+    nor any window detail is invented from a malformed config.
+    Only the count is ever exposed by the gauge: never the days
+    or times, which say when an endpoint is left unchecked.
+    """
+    windows = ep.get("maintenance_windows")
+    if windows is None:
+        return 0
+    return len(windows) if isinstance(windows, list) else None
+
+
 def endpoint_method_text(ep):
     """The HTTP method the endpoint is checked with, or "-".
 
@@ -2180,6 +2197,22 @@ def render_metrics(history, endpoints, now=None,
       API reports ``null`` there — an arbitrary config string
       is never echoed into a label. Only the kind is emitted,
       never the URL, host, or port it is checked at.
+    - ``healthcheck_maintenance_windows`` (gauge): how many
+      recurring maintenance windows the endpoint declares —
+      the length of the same ``maintenance_windows`` list
+      ``GET /api/status`` reports, so the gauge and the API
+      can never disagree, and a scrape can tell an endpoint
+      with a weekly window (where a missing check is planned)
+      from one with none instead of hardcoding a copy of each
+      endpoint's config; ``healthcheck_maintenance`` alone
+      only says whether the latest round fell in a window.
+      Always present, even with no checks recorded and even
+      when the count is 0, since it is config, not a reading,
+      and 0 is the true count exactly as the API reports
+      ``[]`` there. Omitted only for a non-list value, which
+      config load rejects. Only the count is emitted, never
+      the days or times — those say when an endpoint is left
+      unchecked, and a scrape does not need them.
     - ``healthcheck_cert_expiry_days`` (gauge): whole days until
       the endpoint's TLS certificate expires (negative when
       expired). Omitted for endpoints with no recorded expiry —
@@ -2652,6 +2685,18 @@ def render_metrics(history, endpoints, now=None,
             f'healthcheck_type'
             f'{{name="{_prom_label(ep["name"])}",'
             f'type="{_prom_label(kind)}"}} 1')
+    lines.append("# HELP healthcheck_maintenance_windows How many "
+                 "recurring maintenance windows the endpoint "
+                 "declares (count only, never the days or "
+                 "times).")
+    lines.append("# TYPE healthcheck_maintenance_windows gauge")
+    for ep in endpoints:
+        count = endpoint_maintenance_window_count(ep)
+        if count is None:
+            continue
+        lines.append(
+            f'healthcheck_maintenance_windows'
+            f'{{name="{_prom_label(ep["name"])}"}} {count}')
     return "\n".join(lines) + "\n"
 
 

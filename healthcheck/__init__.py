@@ -20,7 +20,7 @@ too, and that alert shows on the dashboard and in GET
 /api/status as well.
 """
 
-__version__ = "0.141.0"
+__version__ = "0.142.0"
 
 from .alerts import (CertExpiryAlerter, LatencyP95Alerter,
                      LatencyP99Alerter, SlaBreachAlerter,
@@ -89,6 +89,7 @@ from .server import (cert_expiry_report_payload,
                      endpoint_latency_p95_alert_text,
                      endpoint_latency_p99_alert,
                      endpoint_latency_p99_alert_text,
+                     endpoint_maintenance_window_count,
                      endpoint_check_interval_text, endpoint_method_text,
                      endpoint_p95_window_hours,
                      endpoint_retries_text, endpoint_type,
@@ -168,6 +169,7 @@ __all__ = [
     "endpoint_latency_budget_text",
     "endpoint_latency_p99_alert",
     "endpoint_latency_p99_alert_text",
+    "endpoint_maintenance_window_count",
     "endpoint_method_text",
     "endpoint_p95_window_hours",
     "endpoint_retries_text",
