@@ -20,7 +20,7 @@ too, and that alert shows on the dashboard and in GET
 /api/status as well.
 """
 
-__version__ = "0.153.0"
+__version__ = "0.154.0"
 
 from .alerts import (CertExpiryAlerter, LatencyP95Alerter,
                      LatencyP99Alerter, SlaBreachAlerter,

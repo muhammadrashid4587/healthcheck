@@ -2173,6 +2173,25 @@ def render_metrics(history, endpoints, now=None,
       median. Unconfirmed failures ran, so their latency
       counts here even though they do not count toward
       uptime, inheriting ``monthly_detail``'s rules.
+    - ``healthcheck_sla_latency_p95_ms`` (gauge): the
+      nearest-rank p95 check latency in ms over the checks
+      that ran in the current calendar month — the ``p95``
+      of the ``latency`` in the same ``sla_report`` row the
+      other SLA gauges read (the month pinned by ``now``),
+      so the gauge and the SLA report can never disagree,
+      and a scrape can graph month-to-date tail latency on
+      the calendar month the SLA is judged on instead of
+      only the median in ``healthcheck_sla_latency_p50_ms``
+      or the rolling-window latency series, which judge
+      different windows. Present whenever a check ran this
+      month — target or not, and whether the checks passed
+      or failed, since a failed check still ran — and
+      omitted when none ran (no entries, or only skipped
+      and maintenance rounds, exactly as the report's
+      ``latency`` is None there): no reading is not a 0ms
+      p95. Unconfirmed failures ran, so their latency
+      counts here even though they do not count toward
+      uptime, inheriting ``monthly_detail``'s rules.
     - ``healthcheck_max_latency_ms`` (gauge): the endpoint's
       ``max_latency_ms`` latency budget itself — the slowest a
       single check may answer before it counts as DOWN, from
@@ -2847,6 +2866,19 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_sla_latency_p50_ms'
             f'{{name="{_prom_label(ep["name"])}"}} {p50}')
+    lines.append("# HELP healthcheck_sla_latency_p95_ms "
+                 "Nearest-rank p95 check latency in ms over the "
+                 "checks that ran this calendar month (absent "
+                 "when none ran).")
+    lines.append("# TYPE healthcheck_sla_latency_p95_ms gauge")
+    for ep in endpoints:
+        latency = sla_rows.get(ep["name"], {}).get("latency") or {}
+        p95 = latency.get("p95")
+        if p95 is None:
+            continue
+        lines.append(
+            f'healthcheck_sla_latency_p95_ms'
+            f'{{name="{_prom_label(ep["name"])}"}} {p95}')
     lines.append("# HELP healthcheck_max_latency_ms Latency budget "
                  "in ms a single check may not exceed before it "
                  "counts as down (its max_latency_ms).")

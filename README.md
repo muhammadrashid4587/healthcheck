@@ -1750,7 +1750,24 @@ entries, or only skipped and maintenance rounds, exactly
 as the report's `latency` is null there — since no
 reading is not a 0ms median; unconfirmed failures ran, so
 their latency counts here even though they do not count
-toward uptime), and
+toward uptime),
+`healthcheck_sla_latency_p95_ms` (gauge, the nearest-rank
+p95 check latency in ms over the checks that ran in the
+current calendar month, from the `latency` of the same
+`sla_report` row the other SLA gauges read, so the gauge
+and the SLA report can never disagree, and a scrape can
+graph month-to-date tail latency on the calendar month
+the SLA is judged on instead of only the median in
+`healthcheck_sla_latency_p50_ms` or the rolling-window
+latency series, which judge different windows; present
+whenever a check ran this month, target or not and
+whether the checks passed or failed, since a failed check
+still ran, and omitted when none ran — no entries, or
+only skipped and maintenance rounds, exactly as the
+report's `latency` is null there — since no reading is
+not a 0ms p95; unconfirmed failures ran, so their latency
+counts here even though they do not count toward uptime),
+and
 `healthcheck_max_latency_ms` (gauge, the
 endpoint's `max_latency_ms` latency budget itself — the
 slowest a single check may answer before it counts as DOWN,
@@ -3254,8 +3271,46 @@ make test   # python3 -m unittest discover -s tests -v
   (target or not), omitted when none ran — so a scrape
   can graph month-to-date latency on the window the SLA
   is judged on — done in 0.153.0.
+- [x] `healthcheck_sla_latency_p95_ms` gauge in
+  `GET /metrics`: this calendar month's p95 check
+  latency, present whenever a check ran this month
+  (target or not), omitted when none ran — so a scrape
+  can graph month-to-date tail latency on the window
+  the SLA is judged on — done in 0.154.0.
 
 ## Changelog
+
+- **0.154.0** — `healthcheck_sla_latency_p95_ms` gauge
+  in `GET /metrics`: the gauge 0.153.0 promised. This
+  calendar month's p95 check latency was in the
+  `sla_report` row but no series carried it, so a scrape
+  could see the month's median latency
+  (`healthcheck_sla_latency_p50_ms`) but could not graph
+  month-to-date tail latency on the window the SLA is
+  judged on — the rolling-window latency series judge
+  different windows. The gauge is that p95: the `p95`
+  of the `latency` in the same `sla_report` row the
+  other SLA gauges read, month pinned by `now`, so the
+  gauge and the SLA report can never disagree. Present
+  whenever a check ran this month, target or not and
+  whether the checks passed or failed (a failed check
+  still ran), and omitted — not 0 — when none ran,
+  exactly as the report's `latency` is null there, which
+  the tests pin: no reading is not a 0ms p95.
+  `?endpoint=NAME` scopes it like every other series.
+  Honest limits: it is a nearest-rank p95 over the
+  checks that ran, so skipped and maintenance rounds
+  are excluded while unconfirmed failures count here
+  even though they do not count toward uptime,
+  inheriting `monthly_detail`'s rules; and it is
+  month-to-date, so early in the month a handful of
+  checks set it (with fewer than 20 readings it is
+  simply the slowest). Next: a
+  `healthcheck_sla_latency_p99_ms` gauge — this calendar
+  month's p99 check latency is in the same `sla_report`
+  row but no series carries it, so a scrape cannot graph
+  month-to-date extreme tail latency on the window the
+  SLA is judged on.
 
 - **0.153.0** — `healthcheck_sla_latency_p50_ms` gauge
   in `GET /metrics`: the gauge 0.152.0 promised. This
