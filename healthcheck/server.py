@@ -2049,6 +2049,21 @@ def render_metrics(history, endpoints, now=None,
       like ``healthcheck_latency_p95_threshold_ms``, so a rule
       can compare the month's uptime against it instead of
       hardcoding a copy of each endpoint's config.
+    - ``healthcheck_sla_shortfall_pct`` (gauge): how far short
+      of its ``sla_target`` the endpoint fell in the current
+      calendar month, in percentage points (9.9, not a 0-1
+      ratio) — the ``shortfall_pct`` of the same ``sla_report``
+      row ``GET /api/status`` reads as ``sla_shortfall_pct``
+      (the month pinned by ``now``), so the gauge and the API
+      can never disagree, and a rule can alert on the size of
+      a breach (``healthcheck_sla_shortfall_pct > 1``), not
+      just its existence. Present only while the endpoint is
+      breaching: omitted when it meets its target, has no
+      target, or has no counted checks this month, exactly as
+      the API reports ``null`` there — meeting the target is
+      not a 0 shortfall reading, and
+      ``healthcheck_sla_breach`` (0 vs omitted) already tells
+      met apart from no data.
     - ``healthcheck_max_latency_ms`` (gauge): the endpoint's
       ``max_latency_ms`` latency budget itself — the slowest a
       single check may answer before it counts as DOWN, from
@@ -2649,6 +2664,18 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_sla_target'
             f'{{name="{_prom_label(ep["name"])}"}} {target}')
+    lines.append("# HELP healthcheck_sla_shortfall_pct Percentage "
+                 "points the endpoint's uptime this calendar month "
+                 "fell short of its sla_target (present only while "
+                 "breaching).")
+    lines.append("# TYPE healthcheck_sla_shortfall_pct gauge")
+    for ep in endpoints:
+        shortfall = sla_rows.get(ep["name"], {}).get("shortfall_pct")
+        if shortfall is None:
+            continue
+        lines.append(
+            f'healthcheck_sla_shortfall_pct'
+            f'{{name="{_prom_label(ep["name"])}"}} {shortfall}')
     lines.append("# HELP healthcheck_max_latency_ms Latency budget "
                  "in ms a single check may not exceed before it "
                  "counts as down (its max_latency_ms).")

@@ -1648,7 +1648,20 @@ default to report, but present whenever one is configured, even
 with no counted checks this month, since the target is config,
 not a reading — so a rule can compare the month's uptime
 against it instead of hardcoding a copy of each endpoint's
-config), and `healthcheck_max_latency_ms` (gauge, the
+config),
+`healthcheck_sla_shortfall_pct` (gauge, how far short of its
+`sla_target` the endpoint fell in the current calendar month,
+in percentage points — 9.9, not a 0-1 ratio — from the same
+`sla_report` row `GET /api/status` reads as
+`sla_shortfall_pct`, so the gauge and the API can never
+disagree, and a rule can alert on the size of a breach, e.g.
+`healthcheck_sla_shortfall_pct > 1`, not just its existence;
+present only while breaching, and omitted when the endpoint
+meets its target, has no target, or has no counted checks
+this month, exactly as the API reports `null` there — meeting
+the target is not a 0 shortfall reading, and
+`healthcheck_sla_breach` (0 vs omitted) already tells met
+apart from no data), and `healthcheck_max_latency_ms` (gauge, the
 endpoint's `max_latency_ms` latency budget itself — the
 slowest a single check may answer before it counts as DOWN,
 from the same config value `GET /api/status` reads as
@@ -3112,8 +3125,46 @@ make test   # python3 -m unittest discover -s tests -v
   certificate expires, omitted when no expiry was recorded —
   so a scrape can alert on an absolute expiry date — done in
   0.146.0.
+- [x] `healthcheck_sla_shortfall_pct` gauge in `GET /metrics`:
+  percentage points an endpoint's uptime this calendar month
+  fell short of its `sla_target`, present only while
+  breaching, omitted when met, untargeted, or no data — so a
+  scrape can size an SLA breach, not just see it — done in
+  0.147.0.
 
 ## Changelog
+
+- **0.147.0** — `healthcheck_sla_shortfall_pct` gauge in
+  `GET /metrics`: the gauge 0.146.0 promised. How far short
+  of its `sla_target` an endpoint fell this month was in
+  `GET /api/status` as `sla_shortfall_pct` but no series
+  carried it, so a scrape could see that an SLA breached
+  (`healthcheck_sla_breach`) but not by how much. The gauge
+  is that shortfall: percentage points (9.9, not a 0-1
+  ratio) from the `shortfall_pct` of the same `sla_report`
+  row the API reads, month pinned by `now`, so the gauge and
+  the API can never disagree, and a rule can fire on the
+  size of a breach as `healthcheck_sla_shortfall_pct > 1`.
+  Present only while breaching: omitted when the endpoint
+  meets its target (exactly meeting it included), has no
+  target, or has no counted checks this month, exactly as
+  the API reports `null` there — meeting the target is not
+  a 0 shortfall reading, and `healthcheck_sla_breach` (0 vs
+  omitted) already tells met apart from no data, which the
+  tests pin. `?endpoint=NAME` scopes it like every other
+  series. Honest limits: it is the current calendar month
+  to date, so early in a month a few failures make a large
+  shortfall that later checks can still shrink or erase —
+  it is not a forecast of the month-end verdict — and it
+  inherits `sla_report`'s rounding (uptime and shortfall to
+  one decimal), so a breach smaller than 0.05pp reads as
+  the rounded figure. Next: a `healthcheck_sla_uptime_pct`
+  gauge — the current calendar month's uptime percentage
+  itself is in the same `sla_report` row but no series
+  carries it (`healthcheck_uptime_ratio` is rolling
+  windows, not the calendar month the SLA is judged on), so
+  a scrape cannot graph month-to-date uptime against
+  `healthcheck_sla_target`.
 
 - **0.146.0** — `healthcheck_cert_expiry_timestamp_seconds`
   gauge in `GET /metrics`: the gauge 0.145.0 promised. When
