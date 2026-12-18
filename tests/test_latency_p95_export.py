@@ -70,7 +70,8 @@ class RenderLatencyP95ReportCsvTests(unittest.TestCase):
         header = text.splitlines()[0]
         self.assertEqual(
             header,
-            "generated_at,endpoint,window_hours,p95_ms,threshold_ms,"
+            "generated_at,endpoint,window_hours,p95_ms,checks,"
+            "threshold_ms,"
             "overage_ms,alert,text")
 
     def test_rows_carry_the_window(self):

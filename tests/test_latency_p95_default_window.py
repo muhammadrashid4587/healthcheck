@@ -350,9 +350,10 @@ class ReportDefaultWindowTests(unittest.TestCase):
         lines = csv_text.strip().splitlines()
         self.assertEqual(
             lines[0],
-            "generated_at,endpoint,window_hours,p95_ms,threshold_ms,"
+            "generated_at,endpoint,window_hours,p95_ms,checks,"
+            "threshold_ms,"
             "overage_ms,alert,text")
-        self.assertIn(",slow,1,210.0,400,", lines[1])
+        self.assertIn(",slow,1,210.0,1,400,", lines[1])
 
     def test_bad_default_window_flag_exits_2(self):
         # A non-positive default window is a usage error, even

@@ -73,8 +73,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   an operator can see the whole latency estate at a glance
   without opening the dashboard. `--latency-p95-format csv` /
   `json` exports the same rows as CSV or JSON instead (the CSV
-  adds the window, the p95, threshold, and overage as numbers;
-  the JSON adds the full snapshot rows plus the summary counts),
+  adds the window, the p95, `checks` — how many latency
+  readings that p95 is based on, 0 when none ran in the
+  window — threshold, and overage as numbers; the JSON adds
+  the full snapshot rows, `checks` included, plus the summary
+  counts),
   so the report can go into a spreadsheet or a script. `GET
   /api/latency-p95` on the dashboard server serves the same JSON
   live, so a script can poll the p95 state instead of re-running
@@ -518,7 +521,9 @@ endpoint, and serves a small status dashboard over `http.server`.
   configured default window (a bad window is a 400 with a JSON
   error, like an unknown endpoint). The payload names the window
   it covers (`window_hours`), so a script can tell a 1-hour p95
-  from a 24-hour one. `GET /api/latency-p99` is the p99 twin of
+  from a 24-hour one, and each row carries `checks`, how many
+  latency readings its p95 is based on. `GET /api/latency-p99`
+  is the p99 twin of
   that endpoint: the same payload as `--latency-p99-report
   --latency-p99-format json`, with the same `?endpoint=NAME` and
   `?window_hours=N` — judged over the same window as the p95, so
@@ -3334,8 +3339,42 @@ make test   # python3 -m unittest discover -s tests -v
   0 when no check ran in the month — so a spreadsheet
   can weight or filter the percentiles by sample size —
   done in 0.157.0.
+- [x] Sample-size count on the latency-p95 report: `checks`
+  on each snapshot row (so the JSON export, `GET
+  /api/latency-p95`, and the digest carry it) and a `checks`
+  column in the `--latency-p95-format csv` export, right
+  after `p95_ms` — how many latency readings the windowed
+  p95 is based on, 0 when none ran in the window — so a p95
+  from three checks no longer reads like one from three
+  thousand — done in 0.158.0.
 
 ## Changelog
+
+- **0.158.0** — sample-size count on the latency-p95 report:
+  the count 0.157.0 promised. The report's snapshot rows, CSV,
+  and JSON carried the windowed p95 but not how many readings
+  it is based on, so a p95 from three checks read like one
+  from three thousand. `endpoint_latency_p95_alert` now reads
+  `History.latency_summary` (the summary behind the
+  percentiles) and carries `checks` beside `p95_ms`; each
+  snapshot row carries it too, so the JSON export, `GET
+  /api/latency-p95`, and the digest's latency-p95 section get
+  it from the same row, and the CSV gains a `checks` column
+  right after `p95_ms` reading that same count, so none of
+  them can disagree. It is 0, not empty or null, when no check
+  ran in the window — unlike the p95, which stays empty/null
+  there, a count of 0 is itself the reading — and present
+  threshold or not, which the tests pin, along with the
+  exclusion rules: readings outside the endpoint's window,
+  skipped, and maintenance rounds do not count, a failed check
+  does (it really ran), and a per-endpoint window — or an
+  explicit uniform window winning over it — scopes the count
+  exactly as it scopes the p95. Honest limits: the text
+  report and the dashboard column still show just the p95
+  figure, and there is no Prometheus series for the count yet.
+  Next: the same sample-size count on the latency-p99 report
+  — its snapshot rows, CSV, and JSON have the identical gap
+  for the tail.
 
 - **0.157.0** — `latency_checks` column in the
   `--sla-format csv` export: the column 0.156.0

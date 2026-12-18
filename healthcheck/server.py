@@ -367,10 +367,14 @@ def latency_percentiles_text(history, name, now=None, window_hours=24):
 def endpoint_latency_p95_alert(history, ep, now=None, window_hours=24):
     """The endpoint's p95 latency-alert state, or no alert.
 
-    Returns {"alert", "p95_ms", "threshold_ms"}: the windowed p95
-    over the last `window_hours` hours (24 by default, the same
-    `History.latency_percentiles` the API reports and the
-    dashboard's percentiles column reads), the endpoint's
+    Returns {"alert", "p95_ms", "checks", "threshold_ms"}: the
+    windowed p95 over the last `window_hours` hours (24 by
+    default, from the same `History.latency_summary` behind
+    the percentiles the API reports and the dashboard's
+    percentiles column reads), "checks" — how many latency
+    readings that p95 is based on (0 when none were recorded
+    in the window, so a p95 from three checks can be told
+    from one from three thousand) — the endpoint's
     `latency_p95_threshold_ms`, and whether the p95 exceeds the
     threshold. No threshold means no alert, ever; a threshold
     with no recorded latencies in the window means no alert
@@ -380,13 +384,14 @@ def endpoint_latency_p95_alert(history, ep, now=None, window_hours=24):
     dashboard, so the two can never disagree.
     """
     threshold = ep.get("latency_p95_threshold_ms")
-    pct = history.latency_percentiles(
+    summary = history.latency_summary(
         ep["name"], seconds=window_hours * 3600, now=now)
-    p95 = pct["p95"] if pct is not None else None
+    p95 = summary["p95"] if summary is not None else None
     return {
         "alert": (threshold is not None and p95 is not None
                   and p95 > threshold),
         "p95_ms": p95,
+        "checks": summary["count"] if summary is not None else 0,
         "threshold_ms": threshold,
     }
 
@@ -1346,7 +1351,10 @@ def latency_p95_snapshot(history, endpoints, now=None, window_hours=24,
     over the endpoint's window — its own
     `latency_p95_window_hours` when it sets one, else the
     `window_hours` default, 24 by default — or None when no
-    latencies were recorded in the window),
+    latencies were recorded in the window), "checks" (how many
+    latency readings that p95 is based on, 0 when none — so a
+    p95 from three checks reads differently from one from
+    three thousand),
     "window_hours" (that endpoint's window, so a reader can tell
     a 1-hour p95 from a 24-hour one),
     "threshold_ms" (the endpoint's
@@ -1376,6 +1384,7 @@ def latency_p95_snapshot(history, endpoints, now=None, window_hours=24,
         rows.append({
             "name": ep["name"],
             "p95_ms": state["p95_ms"],
+            "checks": state["checks"],
             "window_hours": row_window,
             "threshold_ms": state["threshold_ms"],
             "alert": state["alert"],
@@ -1644,10 +1653,16 @@ def render_latency_p95_report_csv(snapshot):
     """Render a latency-p95 snapshot as CSV, one row per endpoint.
 
     Columns: generated_at, endpoint, window_hours, p95_ms,
-    threshold_ms, overage_ms, alert, text. `window_hours` is the
-    window the snapshot covers (the configured default, or the
-    window the report was asked for); `p95_ms` is the windowed
-    p95 over that window; `overage_ms` is how far the p95 sits
+    checks, threshold_ms, overage_ms, alert, text.
+    `window_hours` is the window the snapshot covers (the
+    configured default, or the window the report was asked
+    for); `p95_ms` is the windowed p95 over that window;
+    `checks` is how many latency readings that p95 is based
+    on — the snapshot row's own count, the same one the JSON
+    export carries, so the two can never disagree — and it is
+    0, not empty, when no check ran in the window: unlike the
+    p95, a count of 0 is itself the reading. `overage_ms` is
+    how far the p95 sits
     above its threshold, rounded to one decimal like the
     dashboard's display, present only while the endpoint is
     alerting (like the SLA export's shortfall, which only exists
@@ -1659,8 +1674,8 @@ def render_latency_p95_report_csv(snapshot):
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["generated_at", "endpoint", "window_hours",
-                     "p95_ms", "threshold_ms", "overage_ms", "alert",
-                     "text"])
+                     "p95_ms", "checks", "threshold_ms",
+                     "overage_ms", "alert", "text"])
     generated = time.strftime(
         "%Y-%m-%d %H:%M:%S",
         time.localtime(snapshot["generated_at"]))
@@ -1672,6 +1687,7 @@ def render_latency_p95_report_csv(snapshot):
             row.get("window_hours",
                     snapshot.get("window_hours", 24)),
             "" if p95 is None else p95,
+            row.get("checks", 0),
             "" if threshold is None else threshold,
             ("" if not row["alert"]
              else round(p95 - threshold, 1)),

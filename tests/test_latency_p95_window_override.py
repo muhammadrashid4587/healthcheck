@@ -224,8 +224,8 @@ class SnapshotTests(unittest.TestCase):
         lines = csv_text.strip().splitlines()
         # Rows sort alerting first: steady (alerting) is line 1,
         # slow (within) is line 2.
-        self.assertIn(",steady,24,812.3,400,412.3,true,", lines[1])
-        self.assertIn(",slow,1,210.0,400,", lines[2])
+        self.assertIn(",steady,24,812.3,2,400,412.3,true,", lines[1])
+        self.assertIn(",slow,1,210.0,1,400,", lines[2])
 
 
 class SurfaceTests(unittest.TestCase):
