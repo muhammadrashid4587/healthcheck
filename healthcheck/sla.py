@@ -255,14 +255,22 @@ def render_sla_report_csv(report, year, month):
 
     Columns: month, endpoint, uptime_pct, checks, failed_checks,
     incidents, downtime_seconds, latency_p50_ms, latency_p95_ms,
-    latency_p99_ms, sla_target, met, shortfall_pct. Missing
-    values (no data, no target) are empty fields.
+    latency_p99_ms, latency_checks, sla_target, met,
+    shortfall_pct. `latency_checks` is how many latency readings
+    the percentiles are based on — the `checks` of the row's
+    `latency`, the same count the JSON export carries and
+    `GET /metrics` serves as `healthcheck_sla_latency_checks`,
+    so the three can never disagree. It is 0 (not empty) when
+    no check ran in the month: unlike the percentiles, a count
+    of 0 is itself the reading. Other missing values (no data,
+    no target) are empty fields.
     """
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["month", "endpoint", "uptime_pct", "checks",
                      "failed_checks", "incidents", "downtime_seconds",
                      "latency_p50_ms", "latency_p95_ms", "latency_p99_ms",
+                     "latency_checks",
                      "sla_target", "met", "shortfall_pct"])
     month = f"{year:04d}-{month:02d}"
     for row in report:
@@ -273,7 +281,7 @@ def render_sla_report_csv(report, year, month):
             row["checks"], row.get("failed_checks", ""),
             row.get("incidents", ""), row.get("downtime_seconds", ""),
             latency.get("p50", ""), latency.get("p95", ""),
-            latency.get("p99", ""),
+            latency.get("p99", ""), latency.get("checks", 0),
             "" if row["target"] is None else row["target"],
             "" if row["met"] is None else str(row["met"]).lower(),
             "" if row["shortfall_pct"] is None else row["shortfall_pct"],

@@ -545,8 +545,9 @@ endpoint, and serves a small status dashboard over `http.server`.
   `--sla-format csv` / `json` exports the same month as CSV or
   JSON instead (with `--sla-out PATH` to write it to a file),
   adding per-endpoint incident counts, downtime in the month,
-  and latency p50/p95/p99 over the month (with `checks`, how
-  many latency readings they are based on), so the report can go
+  and latency p50/p95/p99 over the month (with how many latency
+  readings they are based on — `latency_checks` in the CSV,
+  `latency.checks` in the JSON), so the report can go
   into a spreadsheet or a script. `GET /api/sla` on the
   dashboard server serves the same JSON live (current month,
   or `?month=YYYY-MM` for another month), with
@@ -1967,8 +1968,10 @@ python3 -m healthcheck.cli --config config.json --sla-report 2026-11 --sla-forma
 
 The CSV has one row per endpoint (`month, endpoint,
 uptime_pct, checks, failed_checks, incidents, downtime_seconds,
-latency_p50_ms, latency_p95_ms, latency_p99_ms, sla_target, met,
-shortfall_pct`); the JSON is `{"month", "endpoints": [...],
+latency_p50_ms, latency_p95_ms, latency_p99_ms, latency_checks,
+sla_target, met, shortfall_pct` — `latency_checks` is how many
+latency readings the percentiles are based on, 0 when no check
+ran in the month); the JSON is `{"month", "endpoints": [...],
 "breaches": [...]}` with the same fields per endpoint.
 
 The same JSON is also served live while the monitor runs:
@@ -3323,8 +3326,45 @@ make test   # python3 -m unittest discover -s tests -v
   none ran, target or not) — so a scrape can tell a p99
   backed by 10,000 checks from the slowest of three — done
   in 0.156.0.
+- [x] `latency_checks` column in the `--sla-format csv`
+  export: how many latency readings the month's
+  p50/p95/p99 are based on, right after the percentile
+  columns — the count the JSON export and the
+  `healthcheck_sla_latency_checks` gauge already carry,
+  0 when no check ran in the month — so a spreadsheet
+  can weight or filter the percentiles by sample size —
+  done in 0.157.0.
 
 ## Changelog
+
+- **0.157.0** — `latency_checks` column in the
+  `--sla-format csv` export: the column 0.156.0
+  promised. The JSON export and the
+  `healthcheck_sla_latency_checks` gauge carried how
+  many latency readings the month's p50/p95/p99 are
+  based on, but the CSV had only the three percentile
+  columns, so a spreadsheet could not weight or filter
+  them by sample size. The column sits right after
+  `latency_p99_ms` and is the `checks` of the same
+  `sla_report` row's `latency` the JSON and the gauge
+  read, so the three can never disagree. It is 0, not
+  empty, when no check ran in the month — unlike the
+  percentiles, which stay empty there, a count of 0 is
+  itself the reading — and present target or not,
+  which the tests pin, along with the exclusion rules:
+  unconfirmed failures count (they really ran) even
+  though they are not in the uptime `checks` column,
+  skipped and maintenance rounds count in neither,
+  inheriting `monthly_detail`'s rules. Honest limits:
+  this completes the CSV's parity with the report row
+  — every field the JSON carries now has a column —
+  but it is still month-to-date, so early in the month
+  the count is small by construction, which is the
+  point. Next: a sample-size count on the latency-p95
+  report — its snapshot rows, CSV, and JSON carry the
+  windowed p95 but not how many readings it is based
+  on, so a p95 from three checks reads like one from
+  three thousand.
 
 - **0.156.0** — `healthcheck_sla_latency_checks` gauge
   in `GET /metrics`: the gauge 0.155.0 promised. The SLA
