@@ -983,7 +983,8 @@ def sla_snapshot(history, endpoints, year=None, month=None):
     `shortfall_pct`, plus the month detail — `incidents`
     (confirmed outages that overlapped the month),
     `failed_checks`, `downtime_seconds` (outage time inside the
-    month), and `latency` (p50/p95/p99 in ms, or None). The
+    month), and `latency` (p50/p95/p99 in ms plus `checks`, how
+    many latency readings they are based on, or None). The
     payload also carries `breaches`, the names of the endpoints
     that fell short of their target, worst shortfall first.
     """
@@ -2212,6 +2213,26 @@ def render_metrics(history, endpoints, now=None,
       p99. Unconfirmed failures ran, so their latency
       counts here even though they do not count toward
       uptime, inheriting ``monthly_detail``'s rules.
+    - ``healthcheck_sla_latency_checks`` (gauge): how many
+      latency readings the current calendar month's
+      ``healthcheck_sla_latency_p50_ms`` / ``_p95_ms`` /
+      ``_p99_ms`` percentiles are based on — the ``checks``
+      of the ``latency`` in the same ``sla_report`` row the
+      other SLA gauges read (the month pinned by ``now``),
+      so the gauge and the SLA report can never disagree,
+      and a scrape can tell a p99 backed by 10,000 checks
+      from one that is just the slowest of three, or
+      require a minimum sample size before trusting the
+      month's percentiles. Always present, target or not —
+      unlike the percentiles, a count of 0 is itself the
+      reading (no check ran this month, exactly as the
+      report's ``latency`` is None there). It is not
+      ``healthcheck_sla_checks``: that counts only the
+      checks that count toward uptime, while this counts
+      every check that ran, so unconfirmed failures are in
+      this count even though they are not in that one;
+      skipped and maintenance rounds ran no check and are
+      in neither, inheriting ``monthly_detail``'s rules.
     - ``healthcheck_max_latency_ms`` (gauge): the endpoint's
       ``max_latency_ms`` latency budget itself — the slowest a
       single check may answer before it counts as DOWN, from
@@ -2912,6 +2933,16 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_sla_latency_p99_ms'
             f'{{name="{_prom_label(ep["name"])}"}} {p99}')
+    lines.append("# HELP healthcheck_sla_latency_checks Latency "
+                 "readings this calendar month's SLA latency "
+                 "percentiles are based on (0 when none ran).")
+    lines.append("# TYPE healthcheck_sla_latency_checks gauge")
+    for ep in endpoints:
+        latency = sla_rows.get(ep["name"], {}).get("latency") or {}
+        checks = latency.get("checks", 0)
+        lines.append(
+            f'healthcheck_sla_latency_checks'
+            f'{{name="{_prom_label(ep["name"])}"}} {checks}')
     lines.append("# HELP healthcheck_max_latency_ms Latency budget "
                  "in ms a single check may not exceed before it "
                  "counts as down (its max_latency_ms).")

@@ -545,7 +545,8 @@ endpoint, and serves a small status dashboard over `http.server`.
   `--sla-format csv` / `json` exports the same month as CSV or
   JSON instead (with `--sla-out PATH` to write it to a file),
   adding per-endpoint incident counts, downtime in the month,
-  and latency p50/p95/p99 over the month, so the report can go
+  and latency p50/p95/p99 over the month (with `checks`, how
+  many latency readings they are based on), so the report can go
   into a spreadsheet or a script. `GET /api/sla` on the
   dashboard server serves the same JSON live (current month,
   or `?month=YYYY-MM` for another month), with
@@ -1783,6 +1784,23 @@ only skipped and maintenance rounds, exactly as the
 report's `latency` is null there — since no reading is
 not a 0ms p99; unconfirmed failures ran, so their latency
 counts here even though they do not count toward uptime),
+`healthcheck_sla_latency_checks` (gauge, how many latency
+readings the current calendar month's
+`healthcheck_sla_latency_p50_ms` / `_p95_ms` / `_p99_ms`
+percentiles are based on, from the `checks` of the
+`latency` in the same `sla_report` row the other SLA
+gauges read, so the gauge and the SLA report can never
+disagree, and a scrape can tell a p99 backed by 10,000
+checks from one that is just the slowest of three, or
+require a minimum sample size before trusting the month's
+percentiles; always present, target or not — unlike the
+percentiles, a count of 0 is itself the reading, no check
+ran this month, exactly as the report's `latency` is null
+there; it is not `healthcheck_sla_checks`, which counts
+only the checks that count toward uptime, while this
+counts every check that ran, so unconfirmed failures are
+in this count even though they are not in that one, and
+skipped and maintenance rounds are in neither),
 and
 `healthcheck_max_latency_ms` (gauge, the
 endpoint's `max_latency_ms` latency budget itself — the
@@ -3299,8 +3317,46 @@ make test   # python3 -m unittest discover -s tests -v
   (target or not), omitted when none ran — so a scrape
   can graph month-to-date extreme tail latency on the
   window the SLA is judged on — done in 0.155.0.
+- [x] `healthcheck_sla_latency_checks` gauge in
+  `GET /metrics`: how many latency readings this calendar
+  month's p50/p95/p99 are based on, always present (0 when
+  none ran, target or not) — so a scrape can tell a p99
+  backed by 10,000 checks from the slowest of three — done
+  in 0.156.0.
 
 ## Changelog
+
+- **0.156.0** — `healthcheck_sla_latency_checks` gauge
+  in `GET /metrics`: the gauge 0.155.0 promised. The SLA
+  latency gauges carried this calendar month's p50, p95,
+  and p99 check latency, but no series — and not even the
+  `sla_report` row — carried how many latency readings
+  those percentiles are based on, so a scrape could not
+  tell a p99 backed by 10,000 checks from one that is
+  just the slowest of three. `monthly_detail`'s `latency`
+  now carries `checks` beside the percentiles (so the
+  JSON export, `GET /api/sla`, and the SLA breach payload
+  carry it too), and the gauge is that count: the
+  `checks` of the `latency` in the same `sla_report` row
+  the other SLA gauges read, month pinned by `now`, so
+  the gauge and the SLA report can never disagree.
+  Always present, target or not — unlike the percentiles,
+  a count of 0 is itself the reading (no check ran this
+  month, exactly as the report's `latency` is null
+  there), which the tests pin. `?endpoint=NAME` scopes it
+  like every other series. Honest limits: it is not
+  `healthcheck_sla_checks` — that counts only the checks
+  that count toward uptime, while this counts every check
+  that ran, so unconfirmed failures are in this count
+  even though they are not in that one, and skipped and
+  maintenance rounds are in neither, inheriting
+  `monthly_detail`'s rules; and it is month-to-date, so
+  early in the month it is small by construction, which
+  is the point. Next: a `latency_checks` column in the
+  `--sla-format csv` export — the JSON now carries the
+  reading count but the CSV still has only the three
+  percentile columns, so a spreadsheet cannot weight or
+  filter the month's percentiles by sample size.
 
 - **0.155.0** — `healthcheck_sla_latency_p99_ms` gauge
   in `GET /metrics`: the gauge 0.154.0 promised. This

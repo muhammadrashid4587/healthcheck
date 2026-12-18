@@ -82,8 +82,9 @@ def monthly_detail(history, name, year, month):
     after it, clipped to the month — an incident still open at
     the month's end accrues downtime to the month end), and
     `latency` is nearest-rank p50/p95/p99 in ms over the checks
-    that ran in the month, or None when none ran. Incident
-    grouping follows the status page: consecutive confirmed-down
+    that ran in the month plus `checks`, how many latency
+    readings those percentiles are based on, or None when none
+    ran. Incident grouping follows the status page: consecutive confirmed-down
     checks are one incident, and skips, unconfirmed failures,
     and maintenance rounds neither start nor end one.
     """
@@ -107,7 +108,7 @@ def monthly_detail(history, name, year, month):
             return round(latencies[min(rank, n) - 1], 1)
 
         latency = {"p50": percentile(50), "p95": percentile(95),
-                   "p99": percentile(99)}
+                   "p99": percentile(99), "checks": n}
 
     incidents = 0
     downtime = 0.0
@@ -171,7 +172,8 @@ def sla_report(history, endpoints, year, month):
     `monthly_detail`: `incidents` (confirmed outages that
     overlapped the month), `failed_checks`, `downtime_seconds`
     (outage time inside the month), and `latency` (p50/p95/p99
-    in ms over the checks that ran in the month, or None).
+    in ms over the checks that ran in the month plus `checks`,
+    how many latency readings they are based on, or None).
     Rows follow config order.
     """
     rows = []

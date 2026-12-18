@@ -68,7 +68,7 @@ class SlaSnapshotTests(unittest.TestCase):
         # One minute from the down check to the recovery check.
         self.assertEqual(api["downtime_seconds"], 60.0)
         self.assertEqual(api["latency"],
-                         {"p50": 10.0, "p95": 10.0, "p99": 10.0})
+                         {"p50": 10.0, "p95": 10.0, "p99": 10.0, "checks": 10})
         quiet = by_name["quiet"]
         self.assertIsNone(quiet["uptime_pct"])
         self.assertEqual(quiet["checks"], 0)

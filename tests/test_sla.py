@@ -174,7 +174,7 @@ class MonthlyDetailTests(unittest.TestCase):
             "api", True, _at(2026, 10, 5, 12, 0), 999.0))
         detail = monthly_detail(hist, "api", 2026, 11)
         self.assertEqual(detail["latency"],
-                         {"p50": 20.0, "p95": 40.0, "p99": 40.0})
+                         {"p50": 20.0, "p95": 40.0, "p99": 40.0, "checks": 4})
 
     def test_no_data_gives_zeroes_and_no_latency(self):
         detail = monthly_detail(History(), "api", 2026, 11)
@@ -279,7 +279,7 @@ class RenderExportTests(unittest.TestCase):
         self.assertEqual(api["failed_checks"], 1)
         self.assertEqual(api["downtime_seconds"], 60.0)
         self.assertEqual(api["latency"],
-                         {"p50": 10.0, "p95": 10.0, "p99": 10.0})
+                         {"p50": 10.0, "p95": 10.0, "p99": 10.0, "checks": 3})
         self.assertEqual(web["incidents"], 0)
         self.assertEqual(web["downtime_seconds"], 0.0)
 
@@ -316,7 +316,7 @@ class RenderExportTests(unittest.TestCase):
         self.assertEqual(api["incidents"], 1)
         self.assertEqual(api["downtime_seconds"], 60.0)
         self.assertEqual(api["latency"],
-                         {"p50": 10.0, "p95": 10.0, "p99": 10.0})
+                         {"p50": 10.0, "p95": 10.0, "p99": 10.0, "checks": 3})
         self.assertIs(api["met"], False)
 
 
