@@ -3347,8 +3347,47 @@ make test   # python3 -m unittest discover -s tests -v
   p95 is based on, 0 when none ran in the window — so a p95
   from three checks no longer reads like one from three
   thousand — done in 0.158.0.
+- [x] Sample-size count on the latency-p99 report: `checks`
+  on each snapshot row (so the JSON export, `GET
+  /api/latency-p99`, and the digest carry it) and a `checks`
+  column in the `--latency-p99-format csv` export, right
+  after `p99_ms` — how many latency readings the windowed
+  p99 is based on, 0 when none ran in the window — so a p99
+  from three checks no longer reads like one from three
+  thousand — done in 0.159.0.
 
 ## Changelog
+
+- **0.159.0** — sample-size count on the latency-p99 report:
+  the count 0.158.0 promised, closing the identical gap on
+  the tail. The report's snapshot rows, CSV, and JSON
+  carried the windowed p99 but not how many readings it is
+  based on, so a p99 from three checks read like one from
+  three thousand. `endpoint_latency_p99_alert` now reads
+  `History.latency_summary` (the summary behind the
+  percentiles) and carries `checks` beside `p99_ms`; each
+  snapshot row carries it too, so the JSON export, `GET
+  /api/latency-p99`, and the digest's latency-p99 section
+  get it from the same row, and the CSV gains a `checks`
+  column right after `p99_ms` reading that same count, so
+  none of them can disagree. It is 0, not empty or null,
+  when no check ran in the window — unlike the p99, which
+  stays empty/null there, a count of 0 is itself the
+  reading — and present threshold or not, which the tests
+  pin, along with the exclusion rules: readings outside
+  the endpoint's window, skipped, and maintenance rounds
+  do not count, a failed check does (it really ran), and
+  the per-endpoint `latency_p95_window_hours` window the
+  p99 is judged over — or an explicit uniform window
+  winning over it — scopes the count exactly as it scopes
+  the p99. Honest limits: the text report and the
+  dashboard column still show just the p99 figure, and
+  there is no Prometheus series for either count yet.
+  Next: a `healthcheck_latency_p95_checks` gauge in
+  `GET /metrics` — the p95 count now rides the snapshot,
+  JSON, CSV, and digest, but no series carries it, so a
+  scrape still cannot weight the p95 alert by sample
+  size.
 
 - **0.158.0** — sample-size count on the latency-p95 report:
   the count 0.157.0 promised. The report's snapshot rows, CSV,
