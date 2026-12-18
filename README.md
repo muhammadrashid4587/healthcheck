@@ -1676,7 +1676,17 @@ month the SLA is judged on; present whenever the month
 holds counted checks — breaching, meeting its target, or
 with no target at all, since the month's uptime is a
 reading either way — and omitted only with no counted
-checks this month, since no data is not 0% uptime), and
+checks this month, since no data is not 0% uptime),
+`healthcheck_sla_checks` (gauge, how many counted checks the
+current calendar month's uptime percentage is based on, from
+the same `sla_report` row the other SLA gauges read, so the
+gauge and the SLA report can never disagree, and a scrape can
+tell a thin early-month `healthcheck_sla_uptime_pct` reading
+from a settled one; always present, target or not — unlike
+the uptime percentage, a count of 0 is itself the reading, no
+counted checks yet this month, exactly as the report's
+`checks` is 0 there — so a rule can require a minimum sample
+size before trusting the month's uptime), and
 `healthcheck_max_latency_ms` (gauge, the
 endpoint's `max_latency_ms` latency budget itself — the
 slowest a single check may answer before it counts as DOWN,
@@ -3153,8 +3163,43 @@ make test   # python3 -m unittest discover -s tests -v
   checks (target or not), omitted on no data — so a scrape
   can graph month-to-date uptime against
   `healthcheck_sla_target` — done in 0.148.0.
+- [x] `healthcheck_sla_checks` gauge in `GET /metrics`: how
+  many counted checks the current calendar month's uptime
+  percentage is based on, always present (0 with no counted
+  checks yet, target or not) — so a scrape can tell a thin
+  early-month reading from a settled one — done in 0.149.0.
 
 ## Changelog
+
+- **0.149.0** — `healthcheck_sla_checks` gauge in
+  `GET /metrics`: the gauge 0.148.0 promised. How many
+  counted checks this month's uptime percentage is based on
+  was in the `sla_report` row but no series carried it, so a
+  scrape could graph month-to-date uptime
+  (`healthcheck_sla_uptime_pct`) against the target but
+  could not tell a thin early-month reading — a handful of
+  checks, swinging on each one — from a settled one. The
+  gauge is that sample size: the `checks` of the same
+  `sla_report` row the other SLA gauges read, month pinned
+  by `now`, so the gauge and the SLA report can never
+  disagree. Always present, target or not — unlike the
+  uptime percentage, a count of 0 is itself the reading (no
+  counted checks yet this month, exactly as the report's
+  `checks` is 0 there, not null), which the tests pin — so
+  a rule can require a minimum sample size before trusting
+  the month's uptime. `?endpoint=NAME` scopes it like every
+  other series. Honest limits: it counts counted checks
+  only (skipped, unconfirmed, and maintenance rounds are
+  excluded, inheriting `sla_report`'s rules), it says
+  nothing about how those checks split up vs down beyond
+  what the uptime percentage already implies, and it resets
+  at the month boundary with the uptime it sizes. Next: a
+  `healthcheck_sla_failed_checks` gauge — how many of this
+  month's counted checks failed is in the same `sla_report`
+  row but no series carries it, so a scrape cannot size the
+  month's failures directly instead of back-solving from
+  the rounded uptime percentage and the sample size.
+
 
 - **0.148.0** — `healthcheck_sla_uptime_pct` gauge in
   `GET /metrics`: the gauge 0.147.0 promised. The current

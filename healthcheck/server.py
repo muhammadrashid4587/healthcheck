@@ -2081,6 +2081,20 @@ def render_metrics(history, endpoints, now=None,
       target at all, since the month's uptime is a reading
       either way — and omitted only with no counted checks
       this month: no data is not 0% uptime.
+    - ``healthcheck_sla_checks`` (gauge): how many counted
+      checks the current calendar month's uptime percentage
+      is based on — the ``checks`` of the same ``sla_report``
+      row the other SLA gauges read (the month pinned by
+      ``now``), so the gauge and the SLA report can never
+      disagree, and a scrape can tell a thin early-month
+      ``healthcheck_sla_uptime_pct`` reading (a handful of
+      checks) from a settled one instead of treating both
+      alike. Always present, target or not — unlike the
+      uptime percentage, a count of 0 is itself the reading
+      (no counted checks yet this month, exactly as the
+      report's ``checks`` is 0 there, not null), so a rule
+      can require a minimum sample size before trusting the
+      month's uptime.
     - ``healthcheck_max_latency_ms`` (gauge): the endpoint's
       ``max_latency_ms`` latency budget itself — the slowest a
       single check may answer before it counts as DOWN, from
@@ -2704,6 +2718,15 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_sla_uptime_pct'
             f'{{name="{_prom_label(ep["name"])}"}} {pct}')
+    lines.append("# HELP healthcheck_sla_checks Counted checks "
+                 "this calendar month's uptime percentage is "
+                 "based on (0 when none yet).")
+    lines.append("# TYPE healthcheck_sla_checks gauge")
+    for ep in endpoints:
+        checks = sla_rows.get(ep["name"], {}).get("checks", 0)
+        lines.append(
+            f'healthcheck_sla_checks'
+            f'{{name="{_prom_label(ep["name"])}"}} {checks}')
     lines.append("# HELP healthcheck_max_latency_ms Latency budget "
                  "in ms a single check may not exceed before it "
                  "counts as down (its max_latency_ms).")
