@@ -2116,6 +2116,21 @@ def render_metrics(history, endpoints, now=None,
       omitted when the endpoint declares none, exactly as the
       API reports ``null`` there — there is no dependency to
       name, and an empty label would read as one.
+    - ``healthcheck_method`` (info-style gauge): 1 with a
+      ``method`` label naming the HTTP method the endpoint is
+      checked with (HEAD, POST, ...) — the same config value
+      ``GET /api/status`` reads as ``method``, so the gauge
+      and the API can never disagree, and a scrape can tell a
+      HEAD check (no body ever read) from a GET one instead
+      of hardcoding a copy of each endpoint's config.
+      Present whenever a method is configured, even with no
+      checks recorded, since it is config, not a reading;
+      omitted when none is set, exactly as the API reports
+      ``null`` there — the endpoint then uses the default
+      GET, and TCP endpoints have no method at all, so an
+      invented ``method="GET"`` label would claim a setting
+      nobody configured (an explicitly configured GET does
+      render, as the API reports it).
     - ``healthcheck_cert_expiry_days`` (gauge): whole days until
       the endpoint's TLS certificate expires (negative when
       expired). Omitted for endpoints with no recorded expiry —
@@ -2549,6 +2564,19 @@ def render_metrics(history, endpoints, now=None,
             f'healthcheck_depends_on'
             f'{{name="{_prom_label(ep["name"])}",'
             f'depends_on="{_prom_label(depends_on)}"}} 1')
+    lines.append("# HELP healthcheck_method The HTTP method "
+                 "the endpoint is checked with, named in the "
+                 "method label (1 when a method is "
+                 "configured).")
+    lines.append("# TYPE healthcheck_method gauge")
+    for ep in endpoints:
+        method = ep.get("method")
+        if not method:
+            continue
+        lines.append(
+            f'healthcheck_method'
+            f'{{name="{_prom_label(ep["name"])}",'
+            f'method="{_prom_label(method)}"}} 1')
     return "\n".join(lines) + "\n"
 
 

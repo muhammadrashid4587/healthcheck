@@ -1515,6 +1515,21 @@ read as one — so a scrape seeing `healthcheck_skipped` 1
 can tell which dependency to blame, and join against that
 dependency's own series, instead of hardcoding a copy of
 each endpoint's config),
+`healthcheck_method` (info-style gauge, 1 with a `method`
+label naming the HTTP method the endpoint is checked with —
+HEAD, POST, and so on — from the same config value
+`GET /api/status` reads as `method`, so the gauge and the
+API can never disagree; present whenever a method is
+configured, even with no checks recorded, since it is
+config, not a reading, and omitted when none is set,
+exactly as the API reports `null` there — the endpoint
+then uses the default GET, and TCP endpoints have no
+method at all, so an invented `method="GET"` label would
+claim a setting nobody configured, though an explicitly
+configured GET does render, as the API reports it — so a
+scrape can tell a HEAD check, where no body is ever read,
+from a GET one instead of hardcoding a copy of each
+endpoint's config),
 and `healthcheck_sla_breach` (gauge, 1 when the endpoint is below
 its `sla_target` in the current calendar month, 0 when it meets
 it — from the same `sla_report` row `GET /api/status` reads as
@@ -2947,8 +2962,45 @@ make test   # python3 -m unittest discover -s tests -v
   omitted when none is declared but present even with no
   checks recorded — so a scrape seeing `healthcheck_skipped`
   1 can tell which dependency to blame — done in 0.138.0.
+- [x] `healthcheck_method` info-style gauge in
+  `GET /metrics`: 1 with a `method` label naming the HTTP
+  method the endpoint is checked with, omitted when none
+  is configured (default GET, and TCP endpoints) but
+  present even with no checks recorded — so a scrape can
+  tell a HEAD check from a GET one — done in 0.139.0.
 
 ## Changelog
+
+- **0.139.0** — `healthcheck_method` info-style gauge in
+  `GET /metrics`: the gauge 0.138.0 promised. Which HTTP
+  method an endpoint is checked with was config no series
+  carried, so a scrape could not tell a HEAD check, where
+  no body is ever read, from a GET one without hardcoding
+  a copy of the config. A method is not a number, so —
+  like `healthcheck_depends_on` — it rides in a label: the
+  gauge is 1 with a `method` label naming the configured
+  method, the same config value `GET /api/status` reads as
+  `method`, so the gauge and the API can never disagree.
+  Present whenever a method is configured, even with no
+  checks recorded: it is config, not a reading. Omitted
+  when none is set, exactly as the API reports `null`
+  there — the endpoint then uses the default GET, and TCP
+  endpoints have no method at all, so an invented
+  `method="GET"` label would claim a setting nobody
+  configured; an explicitly configured GET does render,
+  as the API reports it, so explicit and default GET stay
+  distinguishable. `?endpoint=NAME` scopes it like every
+  other series. Honest limits: it names the configured
+  method, not the method of the most recent check — a
+  history recorded under a different method still reads
+  under today's — and absence means "no method configured"
+  (default GET for HTTP, none for TCP), which a rule has
+  to know to read. Next: a `healthcheck_headers`
+  info-style gauge — the names of the extra request
+  headers an endpoint sends (never the values, which are
+  often secrets) are config no series carries, so a scrape
+  cannot tell an authenticated check from a bare one
+  without hardcoding the config.
 
 - **0.138.0** — `healthcheck_depends_on` info-style gauge in
   `GET /metrics`: the gauge 0.137.0 promised. Which endpoint
