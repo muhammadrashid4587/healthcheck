@@ -1286,7 +1286,10 @@ object per endpoint — `name`, `status` (UP / DOWN / SKIPPED /
 MAINTENANCE / UNKNOWN, same rules as the dashboard), `depends_on`
 (name or `null`), `maintenance_windows` (list of `start` / `end` /
 `days`), `expect_status` (the exact status the endpoint must
-return, or `null` when it accepts any 2xx/3xx), `method` (the HTTP
+return, or `null` when it accepts any 2xx/3xx), `type` (how the
+endpoint is checked — `http` or `tcp`, defaulting to `http` when
+unset, exactly as the checker dispatches it; `null` for a type the
+checker would reject as unknown), `method` (the HTTP
 method the endpoint is checked with, or `null` when it uses the
 default GET — `null` for `tcp` endpoints too), `headers` (the names of the extra
 request headers the endpoint sends with its checks, sorted, or `null` when it
@@ -1546,6 +1549,19 @@ empty label would read as one — so a scrape can tell an
 authenticated check from a bare one, and count an
 endpoint's headers, instead of hardcoding a copy of each
 endpoint's config),
+`healthcheck_type` (info-style gauge, 1 with a `type` label
+naming how the endpoint is checked — `http` or `tcp` — from
+the same value `GET /api/status` reads as `type`, so the gauge
+and the API can never disagree; present even with no checks
+recorded, since it is config, not a reading, and an endpoint
+that sets no type reads as `http`, exactly as the checker
+dispatches it; omitted only for a type the checker would
+reject as unknown, exactly as the API reports `null` there —
+an arbitrary config string is never echoed into a label, and
+only the kind is emitted, never the URL, host, or port — so a
+scrape can tell a bare TCP connect from an HTTP check, and
+group or join series by check kind, instead of hardcoding a
+copy of each endpoint's config),
 and `healthcheck_sla_breach` (gauge, 1 when the endpoint is below
 its `sla_target` in the current calendar month, 0 when it meets
 it — from the same `sla_report` row `GET /api/status` reads as
@@ -2990,8 +3006,46 @@ make test   # python3 -m unittest discover -s tests -v
   never values), omitted when it sends none but present
   even with no checks recorded — so a scrape can tell an
   authenticated check from a bare one — done in 0.140.0.
+- [x] `healthcheck_type` info-style gauge in
+  `GET /metrics`: 1 with a `type` label naming how an
+  endpoint is checked (`http` or `tcp`, defaulting to
+  `http` when unset, omitted for an unknown type), present
+  even with no checks recorded — so a scrape can tell a
+  bare TCP connect from an HTTP check — done in 0.141.0.
 
 ## Changelog
+
+- **0.141.0** — `healthcheck_type` info-style gauge in
+  `GET /metrics`: the gauge 0.140.0 promised. Whether an
+  endpoint is checked over HTTP or TCP was config no series
+  carried, so a scrape could not tell a bare TCP connect
+  from an HTTP check without hardcoding a copy of the
+  config. The kind is not a number, so — like
+  `healthcheck_method` — it rides in a label: the gauge is
+  1 with a `type` label naming the check kind. The type was
+  not in `GET /api/status` either, so the API gains `type`
+  per endpoint from the same `endpoint_type` helper the
+  gauge reads, and the two can never disagree. Present even
+  with no checks recorded: it is config, not a reading. An
+  endpoint that sets no type reads as `http`, exactly as
+  the checker dispatches it; a type the checker would
+  reject as unknown (or `null`, or empty) is omitted,
+  exactly as the API reports `null` there — an arbitrary
+  config string is never echoed into a label, and only the
+  kind is emitted, never the URL, host, or port it is
+  checked at, which the tests pin. `?endpoint=NAME` scopes
+  it like every other series. Honest limits: it names the
+  configured kind, not the kind of the most recent check —
+  a history recorded under a different type still reads
+  under today's — and it says nothing about what the check
+  asserts; read it beside `healthcheck_method` and
+  `healthcheck_expect_status` for that. Next: a
+  `healthcheck_maintenance_windows` gauge — how many
+  maintenance windows an endpoint declares is config no
+  series carries (`healthcheck_maintenance` only says
+  whether the latest round fell in one), so a scrape
+  cannot tell an endpoint with a weekly window from one
+  with none without hardcoding the config.
 
 - **0.140.0** — `healthcheck_headers` info-style gauge in
   `GET /metrics`: the gauge 0.139.0 promised. Which extra

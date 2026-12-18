@@ -164,6 +164,21 @@ def format_duration(seconds):
     return f"{secs}s"
 
 
+def endpoint_type(ep):
+    """How the endpoint is checked: "http", "tcp", or None.
+
+    The configured ``type``, defaulting to "http" exactly as
+    ``check_endpoint`` dispatches an endpoint that sets none.
+    Anything else — None, empty, or a type the checker would
+    reject as unknown — reads as None, so neither the API nor a
+    metrics label ever echoes an arbitrary config string.
+    Shared by ``GET /api/status`` and ``GET /metrics``, so the
+    two can never disagree.
+    """
+    kind = ep.get("type", "http")
+    return kind if kind in ("http", "tcp") else None
+
+
 def endpoint_method_text(ep):
     """The HTTP method the endpoint is checked with, or "-".
 
@@ -594,7 +609,10 @@ def status_snapshot(history, endpoints, now=None,
     recent failed check that actually ran — skipped and maintenance
     rounds do not count — or None when the endpoint never failed;
     it stays after a later success, so it answers "why did it last
-    fail"), "method" (the HTTP method the endpoint is checked
+    fail"), "type" (how the endpoint is checked — "http" or
+    "tcp", defaulting to "http" when unset, exactly as the
+    checker dispatches it; None for a type the checker would
+    reject as unknown), "method" (the HTTP method the endpoint is checked
     with, or None when it uses the default GET — None for tcp
     endpoints too), "headers" (the names of the extra request
     headers the endpoint sends with its checks, sorted, or None
@@ -770,6 +788,7 @@ def status_snapshot(history, endpoints, now=None,
             "depends_on": ep.get("depends_on"),
             "maintenance_windows": windows,
             "expect_status": ep.get("expect_status"),
+            "type": endpoint_type(ep),
             "method": ep.get("method"),
             "headers": (sorted(ep["headers"])
                         if ep.get("headers") else None),
@@ -2147,6 +2166,20 @@ def render_metrics(history, endpoints, now=None,
       endpoint sends none, exactly as the API reports ``null``
       there — there is no header to name, and an empty label
       would read as one.
+    - ``healthcheck_type`` (info-style gauge): 1 with a ``type``
+      label naming how the endpoint is checked — ``http`` or
+      ``tcp`` — the same value ``GET /api/status`` reads as
+      ``type``, so the gauge and the API can never disagree,
+      and a scrape can tell a bare TCP connect from an HTTP
+      check (and group or join series by check kind) instead
+      of hardcoding a copy of each endpoint's config. Present
+      even with no checks recorded, since it is config, not a
+      reading; an endpoint that sets no type reads as ``http``,
+      exactly as the checker dispatches it. Omitted only for a
+      type the checker would reject as unknown, exactly as the
+      API reports ``null`` there — an arbitrary config string
+      is never echoed into a label. Only the kind is emitted,
+      never the URL, host, or port it is checked at.
     - ``healthcheck_cert_expiry_days`` (gauge): whole days until
       the endpoint's TLS certificate expires (negative when
       expired). Omitted for endpoints with no recorded expiry —
@@ -2607,6 +2640,18 @@ def render_metrics(history, endpoints, now=None,
                 f'healthcheck_headers'
                 f'{{name="{_prom_label(ep["name"])}",'
                 f'header="{_prom_label(header)}"}} 1')
+    lines.append("# HELP healthcheck_type How the endpoint is "
+                 "checked, named in the type label (http or tcp; "
+                 "1 when the type is a known check kind).")
+    lines.append("# TYPE healthcheck_type gauge")
+    for ep in endpoints:
+        kind = endpoint_type(ep)
+        if kind is None:
+            continue
+        lines.append(
+            f'healthcheck_type'
+            f'{{name="{_prom_label(ep["name"])}",'
+            f'type="{_prom_label(kind)}"}} 1')
     return "\n".join(lines) + "\n"
 
 
