@@ -237,7 +237,8 @@ endpoint, and serves a small status dashboard over `http.server`.
   when the outage was confirmed. The same start time is in
   `GET /api/status` (`down_since`, epoch seconds, `null` when not
   down) and in `GET /metrics` as a `healthcheck_down_seconds` gauge
-  (0 when up).
+  (0 when up) and a `healthcheck_down_since_timestamp_seconds`
+  gauge carrying the outage start itself (omitted when not down).
 - A static status page: `python3 -m healthcheck.cli --config config.json --status-page status.html`
   renders the same view as the dashboard — current status, how long
   the current outage has lasted, uptime
@@ -1605,6 +1606,21 @@ ever emitted, never the substring or the pattern, either of
 which can carry a token or other secret — so a scrape can tell
 a body-checked endpoint from a status-only one instead of
 hardcoding a copy of each endpoint's config),
+`healthcheck_down_since_timestamp_seconds` (gauge, epoch
+seconds when the endpoint's current outage began — the first
+failed check in the current run, unconfirmed failures
+included, from the same `History.down_since()` `GET
+/api/status` reads as `down_since`, so the gauge and the API
+can never disagree; a rule can age the outage as `time() -
+healthcheck_down_since_timestamp_seconds` and alert on
+outages older than a threshold, where
+`healthcheck_down_seconds` alone only gives the age at scrape
+time and `healthcheck_consecutive_failures` counts rounds, not
+time; present only while an outage is in progress, and omitted
+when the endpoint is up, was never checked, or its latest
+round was skipped or in maintenance, exactly as the API
+reports `null` there — no outage is not a timestamp, and a 0
+would read as down since 1970),
 and `healthcheck_sla_breach` (gauge, 1 when the endpoint is below
 its `sla_target` in the current calendar month, 0 when it meets
 it — from the same `sla_report` row `GET /api/status` reads as
@@ -3073,8 +3089,45 @@ make test   # python3 -m unittest discover -s tests -v
   present including a true 0 — so a scrape can tell a
   body-checked endpoint from a status-only one — done in
   0.144.0.
+- [x] `healthcheck_down_since_timestamp_seconds` gauge in
+  `GET /metrics`: epoch seconds when an endpoint's current
+  outage began (first failed check in the current run,
+  unconfirmed included), omitted when not down — so a scrape
+  can age an outage from its start timestamp — done in
+  0.145.0.
 
 ## Changelog
+
+- **0.145.0** — `healthcheck_down_since_timestamp_seconds`
+  gauge in `GET /metrics`: the gauge 0.144.0 promised. When
+  the current outage began was in `GET /api/status` as
+  `down_since` but no series carried it, so a scrape could
+  not age an outage from its absolute start or alert on
+  outages older than a threshold from the start timestamp
+  itself (`healthcheck_down_seconds` gives only the age at
+  scrape time, and `healthcheck_consecutive_failures` counts
+  rounds, not time). The gauge is that start: epoch seconds
+  of the first failed check in the current run, unconfirmed
+  failures included — the clock starts when it first failed,
+  not when the flap threshold confirmed it — from the same
+  `History.down_since()` the API reads, so the gauge and the
+  API can never disagree. Present only while an outage is in
+  progress; omitted when the endpoint is up, was never
+  checked, or its latest round was skipped or in maintenance,
+  exactly as the API reports `null` there — no outage is not
+  a timestamp, and a 0 would read as down since 1970, which
+  the tests pin. `?endpoint=NAME` scopes it like every other
+  series. Honest limits: it names the start of the current
+  run still in the bounded history, so an outage older than
+  the retained rounds reads from the oldest retained failure,
+  and it says nothing about past outages — read
+  `healthcheck_incidents_total` and the downtime gauges for
+  those. Next: a
+  `healthcheck_cert_expiry_timestamp_seconds` gauge — when
+  the certificate expires is in `GET /api/status` as
+  `cert_expires_at` but no series carries it, so a scrape
+  cannot alert on an absolute expiry date, only on whole
+  days remaining.
 
 - **0.144.0** — `healthcheck_expect_body` gauge in
   `GET /metrics`: the gauge 0.143.0 promised. Whether an

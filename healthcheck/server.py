@@ -2313,6 +2313,23 @@ def render_metrics(history, endpoints, now=None,
       never the substring or the pattern — either can carry
       a token or other secret, so neither must reach a scrape
       any more than it reaches the dashboard or the API.
+    - ``healthcheck_down_since_timestamp_seconds`` (gauge):
+      epoch seconds when the endpoint's current outage began —
+      the first failed check in the current run, unconfirmed
+      failures included, from the same ``History.down_since()``
+      ``GET /api/status`` reads as ``down_since``, so the gauge
+      and the API can never disagree. A scrape can age the
+      outage as ``time() -
+      healthcheck_down_since_timestamp_seconds`` and alert on
+      outages older than a threshold, where
+      ``healthcheck_down_seconds`` alone only gives the age at
+      scrape time and ``healthcheck_consecutive_failures``
+      counts rounds, not time. Present only while an outage is
+      in progress; omitted when the endpoint is up, was never
+      checked, or its latest round was skipped or in
+      maintenance, exactly as the API reports ``null`` there —
+      no outage is not a timestamp, and a 0 would read as down
+      since 1970.
     - ``healthcheck_cert_expiry_days`` (gauge): whole days until
       the endpoint's TLS certificate expires (negative when
       expired). Omitted for endpoints with no recorded expiry —
@@ -2822,6 +2839,19 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_expect_body'
             f'{{name="{_prom_label(ep["name"])}"}} {asserted}')
+    lines.append("# HELP healthcheck_down_since_timestamp_seconds "
+                 "Epoch seconds when the endpoint's current "
+                 "outage began (first failed check in the "
+                 "current run; omitted when not down).")
+    lines.append("# TYPE healthcheck_down_since_timestamp_seconds "
+                 "gauge")
+    for ep in endpoints:
+        since = history.down_since(ep["name"])
+        if since is None:
+            continue
+        lines.append(
+            f'healthcheck_down_since_timestamp_seconds'
+            f'{{name="{_prom_label(ep["name"])}"}} {since}')
     return "\n".join(lines) + "\n"
 
 
