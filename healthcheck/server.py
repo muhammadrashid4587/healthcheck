@@ -2064,6 +2064,23 @@ def render_metrics(history, endpoints, now=None,
       not a 0 shortfall reading, and
       ``healthcheck_sla_breach`` (0 vs omitted) already tells
       met apart from no data.
+    - ``healthcheck_sla_uptime_pct`` (gauge): the endpoint's
+      uptime percentage in the current calendar month to date
+      (90.0, not a 0-1 ratio) — the ``uptime_pct`` of the same
+      ``sla_report`` row the breach, target, and shortfall
+      gauges above read (the month pinned by ``now``), so the
+      gauge and the SLA report can never disagree, and a
+      scrape can graph month-to-date uptime directly against
+      ``healthcheck_sla_target`` instead of reconstructing it
+      from target minus shortfall (which only exists while
+      breaching) or from the rolling-window
+      ``healthcheck_uptime_ratio`` series, which judge a
+      different window than the calendar month the SLA is
+      judged on. Present whenever the month holds counted
+      checks — breaching, meeting its target, or with no
+      target at all, since the month's uptime is a reading
+      either way — and omitted only with no counted checks
+      this month: no data is not 0% uptime.
     - ``healthcheck_max_latency_ms`` (gauge): the endpoint's
       ``max_latency_ms`` latency budget itself — the slowest a
       single check may answer before it counts as DOWN, from
@@ -2676,6 +2693,17 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_sla_shortfall_pct'
             f'{{name="{_prom_label(ep["name"])}"}} {shortfall}')
+    lines.append("# HELP healthcheck_sla_uptime_pct Uptime "
+                 "percentage this calendar month to date (the "
+                 "figure judged against sla_target).")
+    lines.append("# TYPE healthcheck_sla_uptime_pct gauge")
+    for ep in endpoints:
+        pct = sla_rows.get(ep["name"], {}).get("uptime_pct")
+        if pct is None:
+            continue
+        lines.append(
+            f'healthcheck_sla_uptime_pct'
+            f'{{name="{_prom_label(ep["name"])}"}} {pct}')
     lines.append("# HELP healthcheck_max_latency_ms Latency budget "
                  "in ms a single check may not exceed before it "
                  "counts as down (its max_latency_ms).")
