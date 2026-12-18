@@ -1445,6 +1445,18 @@ see which window is in force and a rule can compare
 `healthcheck_cert_expiry_days` against it instead of hardcoding
 a copy of the config; omitted when no expiry was recorded, same
 as the days and warning gauges beside it),
+`healthcheck_cert_expiry_timestamp_seconds` (gauge, epoch
+seconds when the endpoint's TLS certificate expires — from the
+same `History.cert_expiry()` `GET /api/status` reads as
+`cert_expires_at`, so the gauge and the API can never disagree;
+a rule can alert on an absolute expiry date as
+`healthcheck_cert_expiry_timestamp_seconds - time() < 7 *
+86400`, where `healthcheck_cert_expiry_days` alone only gives
+whole days remaining at scrape time; omitted when no expiry was
+recorded — plain http / tcp, never checked, or a check that
+could not read the peer certificate — exactly as the API
+reports `null` there, since no data is not an expiry and a 0
+would read as expired in 1970),
 `healthcheck_latency_ms` (summary
 with `quantile="0.5" / "0.95" / "0.99"` in ms over the configured
 window (24 hours by default — see `latency_p95_window_hours`
@@ -3095,8 +3107,44 @@ make test   # python3 -m unittest discover -s tests -v
   unconfirmed included), omitted when not down — so a scrape
   can age an outage from its start timestamp — done in
   0.145.0.
+- [x] `healthcheck_cert_expiry_timestamp_seconds` gauge in
+  `GET /metrics`: epoch seconds when an endpoint's TLS
+  certificate expires, omitted when no expiry was recorded —
+  so a scrape can alert on an absolute expiry date — done in
+  0.146.0.
 
 ## Changelog
+
+- **0.146.0** — `healthcheck_cert_expiry_timestamp_seconds`
+  gauge in `GET /metrics`: the gauge 0.145.0 promised. When
+  the certificate expires was in `GET /api/status` as
+  `cert_expires_at` but no series carried it, so a scrape
+  could not alert on an absolute expiry date or show the
+  exact lapse moment, only on whole days remaining
+  (`healthcheck_cert_expiry_days`). The gauge is that moment:
+  epoch seconds of the recorded expiry, from the same
+  `History.cert_expiry()` the API reads, so the gauge and the
+  API can never disagree, and a rule can fire as
+  `healthcheck_cert_expiry_timestamp_seconds - time() < 7 *
+  86400`. An already-expired certificate still reports its
+  (past) expiry — it is the recorded reading, not hidden —
+  and a renewed certificate replaces it on the next check,
+  which the tests pin. Omitted when no expiry was recorded —
+  plain http / tcp, never checked, or a check that could not
+  read the peer certificate — exactly as the API reports
+  `null` there; no data is not an expiry, and a 0 would read
+  as expired in 1970. `?endpoint=NAME` scopes it like every
+  other series. Honest limits: it is the expiry from the most
+  recent recorded check, so a certificate renewed since then
+  reads stale until the next round, and it says nothing about
+  the warning window — read
+  `healthcheck_cert_expiry_warning` and
+  `healthcheck_cert_expiry_warn_days` for that. Next: a
+  `healthcheck_sla_shortfall_pct` gauge — how far short of its
+  `sla_target` an endpoint fell this month is in
+  `GET /api/status` as `sla_shortfall_pct` but no series
+  carries it, so a scrape can see that an SLA breached
+  (`healthcheck_sla_breach`) but not by how much.
 
 - **0.145.0** — `healthcheck_down_since_timestamp_seconds`
   gauge in `GET /metrics`: the gauge 0.144.0 promised. When

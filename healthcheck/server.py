@@ -2353,6 +2353,19 @@ def render_metrics(history, endpoints, now=None,
       Omitted when no expiry was recorded, same as the days and
       warning gauges beside it — a threshold for a certificate
       the monitor has never read is not a reading.
+    - ``healthcheck_cert_expiry_timestamp_seconds`` (gauge):
+      epoch seconds when the endpoint's TLS certificate expires
+      — from the same ``History.cert_expiry()`` GET /api/status
+      reads as ``cert_expires_at``, so the gauge and the API can
+      never disagree. A scrape can alert on an absolute expiry
+      date (``healthcheck_cert_expiry_timestamp_seconds - time()
+      < 7 * 86400``) or show the exact lapse moment, where
+      ``healthcheck_cert_expiry_days`` alone only gives whole
+      days remaining at scrape time. Omitted when no expiry was
+      recorded — plain http / tcp, never checked, or a check
+      that could not read the peer certificate — exactly as the
+      API reports ``null`` there; no data is not an expiry, and
+      a 0 would read as expired in 1970.
     """
     lines = []
     lines.append("# HELP healthcheck_up Whether the endpoint is "
@@ -2852,6 +2865,19 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_down_since_timestamp_seconds'
             f'{{name="{_prom_label(ep["name"])}"}} {since}')
+    lines.append("# HELP healthcheck_cert_expiry_timestamp_seconds "
+                 "Epoch seconds when the endpoint's TLS "
+                 "certificate expires (omitted when no expiry "
+                 "was recorded).")
+    lines.append("# TYPE healthcheck_cert_expiry_timestamp_seconds "
+                 "gauge")
+    for ep in endpoints:
+        expires_at = history.cert_expiry(ep["name"])
+        if expires_at is None:
+            continue
+        lines.append(
+            f'healthcheck_cert_expiry_timestamp_seconds'
+            f'{{name="{_prom_label(ep["name"])}"}} {expires_at}')
     return "\n".join(lines) + "\n"
 
 
