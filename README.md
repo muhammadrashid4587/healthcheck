@@ -1530,6 +1530,22 @@ configured GET does render, as the API reports it — so a
 scrape can tell a HEAD check, where no body is ever read,
 from a GET one instead of hardcoding a copy of each
 endpoint's config),
+`healthcheck_headers` (info-style gauge, 1 per extra request
+header the endpoint's checks send, with a `header` label
+naming it — one series per header name, sorted — from the
+same names `GET /api/status` reads as `headers`, so the
+gauge and the API can never disagree; only names are ever
+emitted, never values, since a header value is often a
+secret like an Authorization token and must not reach a
+scrape any more than it reaches the dashboard or the API;
+present whenever headers are configured, even with no
+checks recorded, since it is config, not a reading, and
+omitted when the endpoint sends none, exactly as the API
+reports `null` there — there is no header to name, and an
+empty label would read as one — so a scrape can tell an
+authenticated check from a bare one, and count an
+endpoint's headers, instead of hardcoding a copy of each
+endpoint's config),
 and `healthcheck_sla_breach` (gauge, 1 when the endpoint is below
 its `sla_target` in the current calendar month, 0 when it meets
 it — from the same `sla_report` row `GET /api/status` reads as
@@ -2968,8 +2984,49 @@ make test   # python3 -m unittest discover -s tests -v
   is configured (default GET, and TCP endpoints) but
   present even with no checks recorded — so a scrape can
   tell a HEAD check from a GET one — done in 0.139.0.
+- [x] `healthcheck_headers` info-style gauge in
+  `GET /metrics`: 1 per extra request header an endpoint
+  sends, with a `header` label naming it (names only,
+  never values), omitted when it sends none but present
+  even with no checks recorded — so a scrape can tell an
+  authenticated check from a bare one — done in 0.140.0.
 
 ## Changelog
+
+- **0.140.0** — `healthcheck_headers` info-style gauge in
+  `GET /metrics`: the gauge 0.139.0 promised. Which extra
+  request headers an endpoint sends was config no series
+  carried, so a scrape could not tell an authenticated
+  check from a bare one without hardcoding a copy of the
+  config. Header names are not numbers, so — like
+  `healthcheck_method` — they ride in a label: the gauge
+  is 1 per configured header, with a `header` label naming
+  it, one series per header in sorted name order, from the
+  same names `GET /api/status` reads as `headers`, so the
+  gauge and the API can never disagree (and a rule can
+  `count by (name)` to size an endpoint's header set).
+  Only names are ever emitted, never values: a header
+  value is often a secret, so it must not reach a scrape
+  any more than it reaches the dashboard or the API — the
+  tests pin that no configured value appears anywhere in
+  the exposition. Present whenever headers are configured,
+  even with no checks recorded: it is config, not a
+  reading. Omitted when the endpoint sends none, exactly
+  as the API reports `null` there — there is no header to
+  name, and an empty label would read as one;
+  `?endpoint=NAME` scopes it like every other series.
+  Honest limits: it names the headers configured now, not
+  the headers the most recent check actually sent — a
+  history recorded under different headers still reads
+  under today's — and a name says a header is sent, not
+  that its value is still valid; a rotated-out token
+  reads exactly like a good one until the check itself
+  fails. Next: a `healthcheck_type` info-style gauge —
+  whether an endpoint is checked over HTTP or TCP is
+  config no series carries, so a scrape cannot tell a
+  bare TCP connect from an HTTP check without hardcoding
+  the config.
+
 
 - **0.139.0** — `healthcheck_method` info-style gauge in
   `GET /metrics`: the gauge 0.138.0 promised. Which HTTP

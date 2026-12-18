@@ -2131,6 +2131,22 @@ def render_metrics(history, endpoints, now=None,
       invented ``method="GET"`` label would claim a setting
       nobody configured (an explicitly configured GET does
       render, as the API reports it).
+    - ``healthcheck_headers`` (info-style gauge): 1 per extra
+      request header the endpoint's checks send, with a
+      ``header`` label naming it — one series per header name,
+      sorted — the same names ``GET /api/status`` reads as
+      ``headers``, so the gauge and the API can never disagree,
+      and a scrape can tell an authenticated check (an
+      ``Authorization`` or ``X-Api-Key`` header) from a bare one
+      instead of hardcoding a copy of each endpoint's config.
+      Only names are ever emitted, never values: a header value
+      is often a secret, so it must not reach a scrape any more
+      than it reaches the dashboard or the API. Present whenever
+      headers are configured, even with no checks recorded,
+      since it is config, not a reading; omitted when the
+      endpoint sends none, exactly as the API reports ``null``
+      there — there is no header to name, and an empty label
+      would read as one.
     - ``healthcheck_cert_expiry_days`` (gauge): whole days until
       the endpoint's TLS certificate expires (negative when
       expired). Omitted for endpoints with no recorded expiry —
@@ -2577,6 +2593,20 @@ def render_metrics(history, endpoints, now=None,
             f'healthcheck_method'
             f'{{name="{_prom_label(ep["name"])}",'
             f'method="{_prom_label(method)}"}} 1')
+    lines.append("# HELP healthcheck_headers An extra request "
+                 "header the endpoint's checks send, named in "
+                 "the header label (1 per configured header; "
+                 "names only, never values).")
+    lines.append("# TYPE healthcheck_headers gauge")
+    for ep in endpoints:
+        headers = ep.get("headers")
+        if not headers:
+            continue
+        for header in sorted(headers):
+            lines.append(
+                f'healthcheck_headers'
+                f'{{name="{_prom_label(ep["name"])}",'
+                f'header="{_prom_label(header)}"}} 1')
     return "\n".join(lines) + "\n"
 
 
