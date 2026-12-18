@@ -2111,6 +2111,28 @@ def render_metrics(history, endpoints, now=None,
       is 0 there, not null), so a rule can alert on any
       failure this month without first checking whether
       the series exists.
+    - ``healthcheck_sla_incidents`` (gauge): how many
+      confirmed outages overlapped the current calendar
+      month — the ``incidents`` of the same ``sla_report``
+      row the other SLA gauges read (the month pinned by
+      ``now``), so the gauge and the SLA report can never
+      disagree, and a scrape can tell one long outage from
+      many short ones this month instead of only seeing
+      their combined failed checks in
+      ``healthcheck_sla_failed_checks`` (or the whole
+      recorded history in ``healthcheck_incidents_total``,
+      which does not reset at the month the SLA is judged
+      on). Always present, target or not — a count of 0 is
+      itself the reading (no confirmed outage overlapped
+      this month yet, exactly as the report's ``incidents``
+      is 0 there, not null), so a rule can alert on any
+      incident this month without first checking whether
+      the series exists. An outage that began last month
+      and recovered (or is still open) this month counts,
+      because it overlapped the month; consecutive
+      confirmed-down checks are one incident, and skipped,
+      unconfirmed, and maintenance rounds neither start
+      nor end one, inheriting ``sla_report``'s grouping.
     - ``healthcheck_max_latency_ms`` (gauge): the endpoint's
       ``max_latency_ms`` latency budget itself — the slowest a
       single check may answer before it counts as DOWN, from
@@ -2753,6 +2775,16 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_sla_failed_checks'
             f'{{name="{_prom_label(ep["name"])}"}} {failed}')
+    lines.append("# HELP healthcheck_sla_incidents Confirmed "
+                 "outages that overlapped this calendar month "
+                 "(0 when none yet).")
+    lines.append("# TYPE healthcheck_sla_incidents gauge")
+    for ep in endpoints:
+        incidents = sla_rows.get(ep["name"], {}).get(
+            "incidents", 0)
+        lines.append(
+            f'healthcheck_sla_incidents'
+            f'{{name="{_prom_label(ep["name"])}"}} {incidents}')
     lines.append("# HELP healthcheck_max_latency_ms Latency budget "
                  "in ms a single check may not exceed before it "
                  "counts as down (its max_latency_ms).")
