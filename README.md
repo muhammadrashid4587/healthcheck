@@ -313,9 +313,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   inside it, `400 ms (no data)` when it has a threshold but no
   recorded latencies in the window, `-` when it has no threshold.
   A snapshot carries no alert records, so unlike the live
-  dashboard it does not append the time the breach alert fired;
-  an extra source's endpoints carry no config, so they always
-  show `-`.
+  dashboard it does not append the time the breach alert fired.
+  A remote source's p95/p99 alert columns render from the
+  threshold, alert and sample size its snapshot reports, like a
+  local endpoint's (`-` for an older snapshot that carries none
+  of the alert fields, or a malformed one); a file source's
+  endpoints carry no config, so they show `-`.
   The Last error column is the error string of the endpoint's
   most recent failed check that actually ran (`-` when it never
   failed), from the same helper the dashboard reads, so the two
@@ -362,7 +365,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   replaces it, and a new label is added. The dashboard and `GET
   /api/status` list the merged sources, so the page's inputs are
   visible while the monitor runs. The remote section shows the remote instance's
-  status and uptime figures (all-time, 24h, 7d) as reported; a
+  status and uptime figures (all-time, 24h, 7d) as reported, and
+  its Latency p95/p99 alert columns from the alert fields its
+  snapshot carries (threshold, alert, sample size — `-` when an
+  older snapshot carries none); a
   snapshot carries no per-check records, so there is no latency
   sparkline and no incident list for a remote source, and the
   Method, Headers, HTTP status, Cert expires, Depends on, and
@@ -3461,8 +3467,53 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Remote read-back of the latency alert fields:
+  `ApiStatusHistory` reads `latency_p95_threshold_ms` /
+  `latency_p95_alert` / `latency_p95_checks` (and the p99
+  twins) back out of a scraped `GET /api/status` snapshot, so
+  a remote source's Latency p95/p99 alert columns render like
+  a local endpoint's — `ALERT 812.3 > 400 ms (3 checks)`,
+  `p99 2012.3 / 2500 ms (3 checks)`, `400 ms (no data)
+  (0 checks)` — instead of a bare `-` for want of endpoint
+  config; an older snapshot without the fields, or a malformed
+  or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.167.0** — remote read-back of the latency alert fields:
+  the read-back 0.166.0 promised. `GET /api/status` carried the
+  threshold, alert and sample size for both percentiles, but a
+  remote status-page source scraping that payload still showed
+  `-` in its Latency p95/p99 alert columns: its endpoints carry
+  no config, so no threshold, and its history has no per-check
+  records to judge a summary from. `ApiStatusHistory` now reads
+  `latency_p95_threshold_ms` / `latency_p95_alert` /
+  `latency_p95_checks` (and the p99 twins) back out of the
+  snapshot, with the figure itself from `latency_percentiles`,
+  through `latency_p95_alert_state` / `latency_p99_alert_state`
+  — the same state shape the shared
+  `endpoint_latency_p95_alert` / `endpoint_latency_p99_alert`
+  return, which now fall back to the reported state when a
+  history has no summary to judge from, so the columns, the
+  text helpers and a re-served `GET /api/status` row (whose
+  threshold fields now come from the alert state, the threshold
+  the alert beside them was judged against) all agree. An
+  explicit null threshold is a reported state (no threshold,
+  `-` for that reason); a caller naming its own threshold wins
+  over the reported one, the figure re-judged against it; a
+  recorded history has no reported state and judges live,
+  unchanged. The tests pin alerting / inside / no-threshold /
+  no-data for both percentiles, the rendered page, and a full
+  round trip through a snapshot this code generated. Honest
+  limits: an older snapshot without the alert fields, or a
+  malformed or self-contradictory one, stays `-` rather than
+  inventing a state; the figures are as reported over the
+  remote instance's own window, like its percentiles already
+  were; and `latency_p95_alerted_at` / `latency_p99_alerted_at`
+  are not read back yet, so a remote alert cell still shows no
+  "alerted" time. Next: read the alerted-at fields back so a
+  remote source's alert columns append the time the breach
+  alert fired, like the live dashboard's.
 
 - **0.166.0** — sample-size counts in `GET /api/status` beside
   the latency alert fields: the counts 0.165.0 promised. The

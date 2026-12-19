@@ -387,6 +387,35 @@ def latency_percentiles_text(history, name, now=None, window_hours=24):
     return text
 
 
+def _reported_latency_alert_state(state, percentile, threshold):
+    """A snapshot's reported alert state, judged for this caller.
+
+    `state` is what a snapshot-backed history read back from a
+    remote instance's `GET /api/status` (None for a recorded
+    history, an older snapshot without the alert fields, or a
+    malformed one — the caller then judges live, or shows no
+    data). A caller that names no threshold of its own gets
+    the reported state as-is: the remote endpoint's threshold,
+    figure, sample size and alert, so its column renders like
+    a local endpoint's. A caller that does name a threshold
+    wins over the reported one — explicit config beats a
+    scraped snapshot — so the reported figure and sample size
+    are re-judged against it instead of trusting an alert
+    that was judged against a different threshold.
+    """
+    if state is None:
+        return None
+    if threshold is None or threshold == state["threshold_ms"]:
+        return state
+    value = state[f"{percentile}_ms"]
+    return {
+        "alert": value is not None and value > threshold,
+        f"{percentile}_ms": value,
+        "checks": state["checks"],
+        "threshold_ms": threshold,
+    }
+
+
 def endpoint_latency_p95_alert(history, ep, now=None, window_hours=24):
     """The endpoint's p95 latency-alert state, or no alert.
 
@@ -404,11 +433,23 @@ def endpoint_latency_p95_alert(history, ep, now=None, window_hours=24):
     either — no data is not a slowdown. The alert is advisory:
     it never changes the endpoint's status, like a cert-expiry
     warning or an SLA breach. Shared by the API and the
-    dashboard, so the two can never disagree.
+    dashboard, so the two can never disagree. A snapshot-backed
+    history (a remote status-page source) has no summary to
+    judge from, so its reported state is read back instead —
+    threshold, alert and sample size as the remote instance
+    judged them, over its own window; an older snapshot
+    without the alert fields falls through to the no-data
+    state, and its column stays "-".
     """
     threshold = ep.get("latency_p95_threshold_ms")
     summary = history.latency_summary(
         ep["name"], seconds=window_hours * 3600, now=now)
+    if summary is None:
+        reported = _reported_latency_alert_state(
+            history.latency_p95_alert_state(ep["name"]), "p95",
+            threshold)
+        if reported is not None:
+            return reported
     p95 = summary["p95"] if summary is not None else None
     return {
         "alert": (threshold is not None and p95 is not None
@@ -490,10 +531,18 @@ def endpoint_latency_p99_alert(history, ep, now=None, window_hours=24):
     and the dashboard, so the two can never disagree — and the
     p99 is judged over the same window as the p95, so the two
     alert columns can never disagree about the window either.
+    A snapshot-backed history reads its reported p99 state
+    back instead, exactly as the p95 does.
     """
     threshold = ep.get("latency_p99_threshold_ms")
     summary = history.latency_summary(
         ep["name"], seconds=window_hours * 3600, now=now)
+    if summary is None:
+        reported = _reported_latency_alert_state(
+            history.latency_p99_alert_state(ep["name"]), "p99",
+            threshold)
+        if reported is not None:
+            return reported
     p99 = summary["p99"] if summary is not None else None
     return {
         "alert": (threshold is not None and p99 is not None
@@ -970,14 +1019,16 @@ def status_snapshot(history, endpoints, now=None,
                 name, 30 * 24 * 3600, now=ref),
             "latency_ms": latency,
             "max_latency_ms": ep.get("max_latency_ms"),
-            "latency_p95_threshold_ms": ep.get(
-                "latency_p95_threshold_ms"),
+            # The state's own threshold, not the endpoint's: a
+            # snapshot-backed history reports the threshold it
+            # was judged against, and the row must carry the
+            # threshold the alert beside it was judged against.
+            "latency_p95_threshold_ms": p95_state["threshold_ms"],
             "latency_p95_window_hours": p95_window,
             "latency_p95_alert": p95_state["alert"],
             "latency_p95_checks": p95_state["checks"],
             "latency_p95_alerted_at": p95_alerted_at,
-            "latency_p99_threshold_ms": ep.get(
-                "latency_p99_threshold_ms"),
+            "latency_p99_threshold_ms": p99_state["threshold_ms"],
             "latency_p99_alert": p99_state["alert"],
             "latency_p99_checks": p99_state["checks"],
             "latency_p99_alerted_at": p99_alerted_at,

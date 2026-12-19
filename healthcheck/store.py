@@ -479,6 +479,25 @@ class History:
         summary = self.latency_summary(name, seconds=seconds, now=now)
         return summary["count"] if summary is not None else 0
 
+    def latency_p95_alert_state(self, name):
+        """The p95 latency-alert state a snapshot reported, or None.
+
+        A recorded history has no reported state: the alert is
+        judged live from `latency_summary` and the endpoint's
+        configured threshold (see
+        `server.endpoint_latency_p95_alert`), so this returns
+        None. A snapshot-backed history (a remote instance's
+        `GET /api/status`) overrides it to read the reported
+        threshold / alert / checks back, since it has neither
+        the endpoint config nor the per-check records to judge
+        from.
+        """
+        return None
+
+    def latency_p99_alert_state(self, name):
+        """The p99 twin of `latency_p95_alert_state`."""
+        return None
+
     def save(self, path):
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:

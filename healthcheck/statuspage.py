@@ -72,8 +72,11 @@ when the windowed p95 crosses the endpoint's
 inside it, "400 ms (no data)" when it has a threshold but no
 recorded latencies in the window, "-" when it has no threshold.
 A static snapshot carries no alert records, so no "alerted" time
-is appended, unlike the live dashboard; an extra source's
-endpoints carry no config, so they always show "-". The Down since column is the same figure the dashboard
+is appended, unlike the live dashboard; a remote source's alert
+columns render from the threshold / alert / checks its snapshot
+reports, like a local endpoint's ("-" for an older snapshot that
+carries none), while a file source's endpoints carry no config,
+so they show "-". The Down since column is the same figure the dashboard
 shows, from the same `History.down_since()` — the duration from
 the first failed check in the current run of failures (unconfirmed
 failures included) to the page's generated time, "-" when the
@@ -296,9 +299,11 @@ def _render_source(history, endpoints, generated, label=None,
         # the count is the readings behind the figure, as on the
         # dashboard. A static snapshot carries no alert records,
         # so no "alerted" time is appended, unlike the live
-        # dashboard. An extra source's endpoints carry no config,
-        # so they show "-"; a file source's recorded latencies
-        # still cannot supply a threshold, so they show "-" too.
+        # dashboard. A remote source renders the threshold /
+        # alert / checks its snapshot reports, like a local
+        # endpoint ("-" for an older snapshot without them); a
+        # file source's recorded latencies still cannot supply
+        # a threshold, so it shows "-".
         p95_alert_text = endpoint_latency_p95_alert_text(
             history, ep, now=generated,
             window_hours=p95_window, sample_size=True)
@@ -315,10 +320,9 @@ def _render_source(history, endpoints, generated, label=None,
         # over the same window as the p95, so the two columns can
         # never disagree about the window. A static snapshot
         # carries no alert records, so no "alerted" time is
-        # appended, unlike the live dashboard. An extra source's
-        # endpoints carry no config, so they show "-"; a file
-        # source's recorded latencies still cannot supply a
-        # threshold, so they show "-" too.
+        # appended, unlike the live dashboard. A remote source
+        # renders its snapshot's reported p99 state, exactly as
+        # the p95 column does; a file source shows "-".
         p99_alert_text = endpoint_latency_p99_alert_text(
             history, ep, now=generated,
             window_hours=p95_window, sample_size=True)

@@ -10,7 +10,9 @@ as a local source.
 
 A snapshot is not history: it carries the remote instance's current
 status and its uptime figures (all-time, 24h, 7d, computed by the
-remote instance with the same rules), but no per-check records. So
+remote instance with the same rules), its latency percentiles and
+the p95/p99 latency-alert state it judged them against (threshold,
+alert, sample size), but no per-check records. So
 there is no latency sparkline and no incident list for a remote
 source — the page shows "-" for the sparkline and "No incidents
 recorded." rather than inventing either from one sample. A remote
@@ -175,6 +177,96 @@ class ApiStatusHistory(History):
                 or checks < 0:
             return None
         return checks
+
+    def _latency_alert_state(self, name, percentile):
+        """One percentile's reported alert state, or None.
+
+        Reads `latency_<percentile>_threshold_ms`,
+        `latency_<percentile>_alert` and
+        `latency_<percentile>_checks` back out of the snapshot,
+        with the percentile figure itself from
+        `latency_percentiles` — the same fields the remote
+        instance's `GET /api/status` judged its own alert
+        columns from, so a remote source's columns render like
+        a local endpoint's instead of a bare "-" for want of
+        endpoint config. The state is the shape
+        `server.endpoint_latency_p95_alert` returns:
+        {"alert", "<percentile>_ms", "checks", "threshold_ms"}.
+
+        An older snapshot that does not carry the alert fields
+        at all returns None — unknown, not "no threshold" —
+        and so does a malformed or self-contradictory one (a
+        non-positive threshold, a non-boolean alert, a bad
+        count, an alert that disagrees with the figure and
+        threshold beside it): no state is invented, and the
+        column stays "-". An explicit null threshold is a
+        reported state, though: the remote endpoint has no
+        threshold, so the state carries it and the column
+        shows "-" for that reason instead. The figures are as
+        reported, over the remote instance's own window; a
+        snapshot carries no per-check records to re-judge
+        them over another one, exactly as its percentiles
+        already behave.
+        """
+        ep = self._snapshot.get(name)
+        if ep is None:
+            return None
+        prefix = f"latency_{percentile}"
+        if not all(f"{prefix}_{suffix}" in ep
+                   for suffix in ("threshold_ms", "alert", "checks")):
+            return None
+        threshold = ep[f"{prefix}_threshold_ms"]
+        if threshold is not None and (
+                isinstance(threshold, bool)
+                or not isinstance(threshold, (int, float))
+                or threshold <= 0):
+            return None
+        alert = ep[f"{prefix}_alert"]
+        if not isinstance(alert, bool):
+            return None
+        checks = ep[f"{prefix}_checks"]
+        if isinstance(checks, bool) or not isinstance(checks, int) \
+                or checks < 0:
+            return None
+        pct = ep.get("latency_percentiles")
+        value = pct.get(percentile) if isinstance(pct, dict) else None
+        if value is not None and (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or value < 0):
+            return None
+        # The reported fields must agree with each other, as
+        # they do in a payload this code generated: no readings
+        # means no figure and no alert, and the alert is the
+        # figure crossing the threshold. A snapshot that
+        # contradicts itself cannot be judged, so none is.
+        if (checks == 0) != (value is None):
+            return None
+        judged = (threshold is not None and value is not None
+                  and value > threshold)
+        if alert != judged:
+            return None
+        return {
+            "alert": alert,
+            f"{percentile}_ms": value,
+            "checks": checks,
+            "threshold_ms": threshold,
+        }
+
+    def latency_p95_alert_state(self, name):
+        """The snapshot's reported p95 alert state, or None.
+
+        See `_latency_alert_state`: None for an older snapshot
+        without the alert fields, or a malformed one.
+        """
+        return self._latency_alert_state(name, "p95")
+
+    def latency_p99_alert_state(self, name):
+        """The snapshot's reported p99 alert state, or None.
+
+        The p99 twin of `latency_p95_alert_state`.
+        """
+        return self._latency_alert_state(name, "p99")
 
 
 def _status_url(url):
