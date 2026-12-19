@@ -349,13 +349,27 @@ def latency_percentiles_text(history, name, now=None, window_hours=24):
     Nearest-rank percentiles over the last `window_hours` hours of
     recorded latencies (24 by default — the configured default
     window, so the column agrees with the p95-alert surfaces),
-    from the same `History.latency_percentiles()` the JSON API
-    reports — "12.0 / 45.0 / 90.0 ms" — or "-" when the endpoint
-    has no recorded latencies in the window (never checked, only
-    skips / maintenance, or a remote snapshot that carries no
-    per-check records). Shared by the dashboard and the static
-    status page, so the two can never disagree.
+    from the same `History.latency_summary()` behind the
+    percentiles the JSON API reports and the alert columns read
+    — "12.0 / 45.0 / 90.0 ms (3 checks)", the count being how
+    many latency readings the figures are based on, through the
+    same `_checks_note` the alert columns and text reports use,
+    so a browser reader can weight a percentile from three
+    checks against one from three thousand even when the
+    endpoint has no p95/p99 threshold — or "-" when the endpoint
+    has no recorded latencies in the window (never checked, or
+    only skips / maintenance). A remote snapshot carries the
+    percentiles but no count of the readings behind them (its
+    `latency_summary` is None), so its figures stay bare rather
+    than inventing a count. Shared by the dashboard and the
+    static status page, so the two can never disagree.
     """
+    summary = history.latency_summary(
+        name, seconds=window_hours * 3600, now=now)
+    if summary is not None:
+        return (f"{summary['p50']:.1f} / {summary['p95']:.1f} / "
+                f"{summary['p99']:.1f} ms"
+                + _checks_note({"checks": summary["count"]}))
     pct = history.latency_percentiles(name, seconds=window_hours * 3600,
                                       now=now)
     if pct is None:
@@ -1637,10 +1651,11 @@ def _checks_note(row):
     " (1 check)" / " (0 checks)" — the row's or state's own
     `checks`, the same count the CSV, JSON, digest, and gauges
     carry, so no surface can disagree with them. Shared by the
-    text-report rows and the dashboard / static-page alert
-    columns. 0 rather than omitted when no check ran in the
-    window: a count of 0 is itself the reading. Rows built by
-    hand without `checks` read as 0, like the CSV export."""
+    text-report rows and the dashboard / static-page percentiles
+    and alert columns. 0 rather than omitted when no check ran
+    in the window: a count of 0 is itself the reading. Rows
+    built by hand without `checks` read as 0, like the CSV
+    export."""
     checks = row.get("checks", 0)
     return f" ({checks} check{'s' if checks != 1 else ''})"
 
@@ -3442,7 +3457,9 @@ def render_dashboard(history, endpoints, now=None,
     percentiles over `latency_p95_window_hours` (24 by default),
     the configured default window — the same window the p95-alert
     surfaces and `GET /metrics` read, so the column can never
-    disagree with them. The Latency p95 alert column right after
+    disagree with them — ending in the sample size ("12.0 / 45.0
+    / 90.0 ms (3 checks)"), "-" when no check ran in the window.
+    The Latency p95 alert column right after
     the p50 / p95 / p99 column is the endpoint's p95 latency-alert
     state ("ALERT
     812.3 > 500 ms (3 checks)" when the windowed p95 crosses its

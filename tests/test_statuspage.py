@@ -458,7 +458,7 @@ class RenderTests(unittest.TestCase):
             "<th>Latency p95 alert</th><th>Latency p99 alert</th>"
             "<th>Latency history</th>",
             page)
-        self.assertIn("<td>20.0 / 30.0 / 30.0 ms</td>", page)
+        self.assertIn("<td>20.0 / 30.0 / 30.0 ms (3 checks)</td>", page)
         # ghost's row ends Latency / budget / interval / retries /
         # percentiles / p95 alert / sparkline / last error / SLA
         # breach / last check, all "-".

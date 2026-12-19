@@ -57,10 +57,12 @@ source still shows real HTTP status and Cert expires from its
 recorded checks, while a remote source shows "-" for those too —
 a snapshot carries no per-check records. The Latency p50 / p95 / p99 column is the
 nearest-rank percentiles over the last 24 hours of recorded
-latencies, from the same `latency_percentiles_text` the dashboard
-reads, so the two pages can never disagree — "-" when the
-endpoint has no recorded latencies in the window, and for a
-remote source, whose snapshot carries no per-check records. The
+latencies, ending in the sample size ("12.0 / 45.0 / 90.0 ms
+(3 checks)"), from the same `latency_percentiles_text` the
+dashboard reads, so the two pages can never disagree — "-"
+when the endpoint has no recorded latencies in the window; a
+remote source's snapshot carries the percentiles but no count
+of the readings behind them, so its figures stay bare. The
 Latency p95 alert column sits right after the percentiles, from
 the same `endpoint_latency_p95_alert_text` the dashboard reads,
 so the two pages can never disagree — "ALERT 812.3 > 400 ms"
@@ -268,12 +270,14 @@ def _render_source(history, endpoints, generated, label=None,
         http_status = endpoint_http_status_text(ep, cur)
         cert_text = endpoint_cert_expiry_text(history, name, ep,
                                               now=generated)
-        # Latency p50 / p95 / p99 over the endpoint's window, from
-        # the same helper the dashboard reads, so the two pages
-        # can never disagree — "-" when the endpoint has no
-        # recorded latencies in the window (never checked, only
-        # skips / maintenance) or is a remote source, whose
-        # snapshot carries no per-check records.
+        # Latency p50 / p95 / p99 over the endpoint's window,
+        # ending in the sample size ("12.0 / 45.0 / 90.0 ms (3
+        # checks)"), from the same helper the dashboard reads,
+        # so the two pages can never disagree — "-" when the
+        # endpoint has no recorded latencies in the window
+        # (never checked, only skips / maintenance); a remote
+        # source's figures stay bare, as its snapshot carries
+        # no count of the readings behind them.
         p95_window = endpoint_p95_window_hours(
             ep, latency_p95_window_hours)
         pct_text = latency_percentiles_text(

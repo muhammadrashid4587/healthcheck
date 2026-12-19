@@ -256,7 +256,9 @@ endpoint, and serves a small status dashboard over `http.server`.
   the current outage has lasted, uptime
   24h/7d/30d, latency sparkline, latency p50 / p95 / p99 over the
   configured window (24 hours by default — see
-  `latency_p95_window_hours` below), a Latency p95 alert column
+  `latency_p95_window_hours` below — ending in the sample size,
+  `(3 checks)`; a remote source's figures stay bare, as its
+  snapshot carries no count), a Latency p95 alert column
   right after the percentiles, and the Latency budget, Check every, and Retries
   columns after Latency, and the Alert at / Cooldown
   columns next to the Fail streak, plus the Method, Headers, HTTP
@@ -1259,11 +1261,14 @@ when it has none), the endpoint's own check interval
 (`check_interval_s`, or `-` when it uses the global interval),
 a latency p50 / p95 / p99 column (nearest-rank percentiles
 over the configured window — 24 hours by default, see
-`latency_p95_window_hours` below — `-` when no checks ran in that window), a Latency p95 alert column
-(`ALERT 812.3 > 400 ms` when that p95 crosses the endpoint's
-`latency_p95_threshold_ms`, with the time its breach alert fired
-appended when one went out, `p95 210.0 / 400 ms` when it is
-inside it, `-` when the endpoint has no threshold — advisory
+`latency_p95_window_hours` below — ending in the sample size,
+`12.0 / 45.0 / 90.0 ms (3 checks)`, `-` when no checks ran in
+that window), a Latency p95 alert column
+(`ALERT 812.3 > 400 ms (3 checks)` when that p95 crosses the
+endpoint's `latency_p95_threshold_ms`, with the time its breach
+alert fired appended before the count when one went out,
+`p95 210.0 / 400 ms (3 checks)` when it is inside it, `-` when
+the endpoint has no threshold — advisory
 only, the endpoint stays UP), a sparkline
 of the last 20 recorded latencies, a Retries column (retries spent
 on the most recent recorded check — `1` when a first-attempt
@@ -3422,8 +3427,37 @@ make test   # python3 -m unittest discover -s tests -v
   when no threshold means no figure is shown — so a browser
   reader can weight the figure too, the last surface showing
   a percentile without its sample size — done in 0.163.0.
+- [x] Sample-size count in the dashboard / static-page Latency
+  p50 / p95 / p99 percentiles column: each cell ends in
+  `(N checks)` — the summary's own `count`, through the same
+  note the alert columns use, a bare `-` when no check ran in
+  the window and bare figures for a remote source, whose
+  snapshot carries no count — so a no-threshold endpoint's
+  percentiles can be weighted from the page too — done in
+  0.164.0.
 
 ## Changelog
+
+- **0.164.0** — sample-size count in the dashboard / static-page
+  Latency p50 / p95 / p99 percentiles column: the count 0.163.0
+  promised. The alert columns gained `(N checks)`, but the
+  percentiles column itself still showed just the figures, so
+  a no-threshold endpoint's percentiles could not be weighted
+  from the page. Each cell now ends in `(N checks)` (`(1
+  check)` singular) — the `count` of the same
+  `History.latency_summary` behind the figures, appended by
+  the shared `latency_percentiles_text` helper through the
+  same note the alert columns and text reports use, so no
+  surface can disagree, which the tests pin against the
+  summary directly, across window changes, and with skips /
+  maintenance / out-of-window checks excluded. A no-data cell
+  stays a bare `-`, as no figure is shown to weight. Honest
+  limits: a remote source's snapshot carries the percentiles
+  but no count of the readings behind them, so its figures
+  stay bare rather than inventing one (and are never reported
+  as `(0 checks)`). Next: carry the count in `GET /api/status`
+  beside `latency_percentiles`, so a remote source can show it
+  too.
 
 - **0.163.0** — sample-size count in the dashboard / static-page
   Latency p95/p99 alert columns: the count 0.162.0 promised,
