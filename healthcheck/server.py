@@ -732,7 +732,13 @@ def status_snapshot(history, endpoints, now=None,
     when it has none) and "latency_p95_alert" (True when that p95
     exceeds the threshold — advisory only, the endpoint stays UP;
     False when it has no threshold, no recorded latencies, or the
-    p95 is inside the threshold), "latency_p95_window_hours"
+    p95 is inside the threshold), "latency_p95_checks" (how many
+    latency readings that p95 is based on, over the same window —
+    the alert state's own `checks`, the same count the dashboard's
+    p95 alert column ends in and the
+    `healthcheck_latency_p95_checks` gauge carries; 0 when none
+    ran in the window, threshold or not, so a script can weight
+    the alert boolean by sample size), "latency_p95_window_hours"
     (the window the endpoint's p95 is measured over — its own
     override when it sets one, else the configured default), and
     "latency_p95_alerted_at"
@@ -746,8 +752,13 @@ def status_snapshot(history, endpoints, now=None,
     above — or None when it has none), "latency_p99_alert"
     (True when that p99 exceeds the threshold — advisory only,
     the endpoint stays UP; False when it has no threshold, no
-    recorded latencies, or the p99 is inside the threshold), and
-    "latency_p99_alerted_at" (the epoch second the p99 breach
+    recorded latencies, or the p99 is inside the threshold),
+    "latency_p99_checks" (how many latency readings that p99 is
+    based on, over the same window — the alert state's own
+    `checks`, the same count the dashboard's p99 alert column
+    ends in and the `healthcheck_latency_p99_checks` gauge
+    carries; 0 when none ran in the window, threshold or not),
+    and "latency_p99_alerted_at" (the epoch second the p99 breach
     alert fired for the current crossing, or None when it has
     not fired — same re-arm rule as the p95), "last_error" (the error string of the most
     recent failed check that actually ran — skipped and maintenance
@@ -963,10 +974,12 @@ def status_snapshot(history, endpoints, now=None,
                 "latency_p95_threshold_ms"),
             "latency_p95_window_hours": p95_window,
             "latency_p95_alert": p95_state["alert"],
+            "latency_p95_checks": p95_state["checks"],
             "latency_p95_alerted_at": p95_alerted_at,
             "latency_p99_threshold_ms": ep.get(
                 "latency_p99_threshold_ms"),
             "latency_p99_alert": p99_state["alert"],
+            "latency_p99_checks": p99_state["checks"],
             "latency_p99_alerted_at": p99_alerted_at,
             "latency_percentiles": history.latency_percentiles(
                 name, seconds=p95_window * 3600, now=now),

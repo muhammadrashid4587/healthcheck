@@ -1352,10 +1352,18 @@ endpoint's windowed p95 must stay within, or `null` when it has
 none) and `latency_p95_alert` (`true` when that p95 exceeds the
 threshold — advisory only, the endpoint stays UP — `false` when
 it has no threshold, no recorded latencies, or the p95 is inside
-the threshold) and `latency_p95_alerted_at` (the epoch second the
+the threshold), `latency_p95_checks` (how many latency readings
+that p95 is based on, over the same window — `0` when none ran,
+threshold or not — so a script can weight the alert boolean by
+sample size) and `latency_p95_alerted_at` (the epoch second the
 p95 breach alert fired for the current crossing, or `null` when
 it has not fired or the p95 has since fallen back below its
-threshold),
+threshold), `latency_p99_threshold_ms` (the p99 twin of the p95
+threshold, over the same window, or `null` when it has none),
+`latency_p99_alert` (the p99 twin of `latency_p95_alert`),
+`latency_p99_checks` (the p99 twin of `latency_p95_checks`) and
+`latency_p99_alerted_at` (the p99 twin of
+`latency_p95_alerted_at`),
 `last_error` (the error string of the most recent failed check
 that actually ran, or `null` when the endpoint never failed —
 skipped and maintenance rounds do not count, and it stays after
@@ -3446,8 +3454,39 @@ make test   # python3 -m unittest discover -s tests -v
   a remote status-page source scraping the payload shows the
   count in its percentiles column too (bare for an older
   snapshot that carries none) — done in 0.165.0.
+- [x] Sample-size counts in `GET /api/status` beside the
+  latency alert fields: `latency_p95_checks` and
+  `latency_p99_checks`, each alert state's own `checks` over
+  the same per-endpoint window, 0 when none ran in the window
+  and present threshold or not — so a script can weight the
+  alert booleans the same way it weights the percentiles —
+  done in 0.166.0.
 
 ## Changelog
+
+- **0.166.0** — sample-size counts in `GET /api/status` beside
+  the latency alert fields: the counts 0.165.0 promised. The
+  percentiles gained `latency_percentiles_checks`, but the
+  `latency_p95_alert` / `latency_p99_alert` booleans beside
+  them still came with no sample size, so a script could not
+  weight an alert from three checks against one from three
+  thousand. Each endpoint now also carries
+  `latency_p95_checks` and `latency_p99_checks`: each alert
+  state's own `checks` — the same figures the dashboard alert
+  columns end in and the `healthcheck_latency_p95_checks` /
+  `healthcheck_latency_p99_checks` gauges carry — over the
+  same per-endpoint window, 0 when no latency readings fall
+  in the window, and present threshold or not, which the
+  tests pin against the alert states and the percentiles
+  count directly, across window changes, with skips /
+  maintenance / out-of-window checks excluded, and over real
+  HTTP. Honest limits: a remote source's p95/p99 alert
+  columns still cannot be judged from its snapshot — the
+  payload now carries the counts, but the remote history
+  does not read the alert fields back yet. Next: read the
+  alert fields (threshold, alert, checks) back in the
+  remote history so a remote source's alert columns render
+  like a local endpoint's.
 
 - **0.165.0** — sample-size count in `GET /api/status` beside
   `latency_percentiles`: the count 0.164.0 promised. The
