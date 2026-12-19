@@ -95,25 +95,38 @@ def _resolve_p95_window(value):
     return value
 
 
-def endpoint_p95_window_hours(ep, default_window_hours=24):
+def endpoint_p95_window_hours(ep, default_window_hours=24,
+                              history=None):
     """The p95 lookback window for one endpoint, in hours.
 
     The endpoint's own `latency_p95_window_hours` when it sets
-    one, else the default window passed in (the configured
-    default, 24 by default). `default_window_hours` may be the
-    shared {"hours": ...} dict the checker loop keeps in sync
-    across SIGHUP reloads, so a changed default applies without
-    a restart — the per-endpoint override rides on the reloaded
-    endpoint dicts, so it picks up the same way. Every surface
-    that judges an endpoint's p95 — the dashboard, GET
-    /api/status, the snapshot, the metrics, the static status
-    page, the live alerts — resolves its window through this
-    one helper, so they can never disagree about which window
-    an endpoint's p95 covers.
+    one, else the window a snapshot-backed `history` read back
+    (a remote source's endpoints carry no config, so its
+    percentiles and alerts keep the window they were judged
+    over instead of the local default), else the default
+    window passed in (the configured default, 24 by default).
+    A caller naming its own per-endpoint window wins over the
+    reported one, exactly as explicit config beats a scraped
+    snapshot elsewhere; an explicit per-call window is the
+    caller's to apply over both, as the latency snapshots do.
+    `default_window_hours` may be the shared {"hours": ...}
+    dict the checker loop keeps in sync across SIGHUP reloads,
+    so a changed default applies without a restart — the
+    per-endpoint override rides on the reloaded endpoint
+    dicts, so it picks up the same way. Every surface that
+    judges an endpoint's p95 — the dashboard, GET /api/status,
+    the snapshot, the metrics, the static status page, the
+    live alerts — resolves its window through this one
+    helper, so they can never disagree about which window an
+    endpoint's p95 covers.
     """
     override = ep.get("latency_p95_window_hours")
     if override is not None:
         return override
+    if history is not None:
+        reported = history.latency_window_state(ep["name"])
+        if reported is not None:
+            return reported["latency_p95_window_hours"]
     return _resolve_p95_window(default_window_hours)
 
 
@@ -997,7 +1010,9 @@ def status_snapshot(history, endpoints, now=None,
     ran in the window, threshold or not, so a script can weight
     the alert boolean by sample size), "latency_p95_window_hours"
     (the window the endpoint's p95 is measured over — its own
-    override when it sets one, else the configured default), and
+    override when it sets one, else the window a snapshot-backed
+    history read back, else the configured default, so a
+    re-served row keeps the window it was scraped with), and
     "latency_p95_alerted_at"
     (the epoch second the p95 breach alert fired for the current
     crossing, or None when it has not fired — a record only
@@ -1287,7 +1302,7 @@ def status_snapshot(history, endpoints, now=None,
         # record (the alerter is gone, or the breach healed
         # between rounds) shows no alert time.
         p95_window = endpoint_p95_window_hours(
-            ep, latency_p95_window_hours)
+            ep, latency_p95_window_hours, history=history)
         p95_state = endpoint_latency_p95_alert(
             history, ep, now=now, window_hours=p95_window)
         p95_alert = (latency_p95_alerts or {}).get(name) or {}
@@ -1863,7 +1878,8 @@ def latency_p95_snapshot(history, endpoints, now=None, window_hours=24,
     for ep in endpoints:
         row_window = (uniform_window_hours if uniform_window_hours
                       is not None
-                      else endpoint_p95_window_hours(ep, window_hours))
+                      else endpoint_p95_window_hours(ep, window_hours,
+                                           history=history))
         state = endpoint_latency_p95_alert(history, ep, now=ref,
                                            window_hours=row_window)
         rows.append({
@@ -1916,7 +1932,8 @@ def latency_p99_snapshot(history, endpoints, now=None, window_hours=24,
     for ep in endpoints:
         row_window = (uniform_window_hours if uniform_window_hours
                       is not None
-                      else endpoint_p95_window_hours(ep, window_hours))
+                      else endpoint_p95_window_hours(ep, window_hours,
+                                           history=history))
         state = endpoint_latency_p99_alert(history, ep, now=ref,
                                            window_hours=row_window)
         rows.append({
@@ -3307,7 +3324,7 @@ def render_metrics(history, endpoints, now=None,
     lines.append("# TYPE healthcheck_latency_ms summary")
     for ep in endpoints:
         ep_window = endpoint_p95_window_hours(
-            ep, latency_p95_window_hours)
+            ep, latency_p95_window_hours, history=history)
         summary = history.latency_summary(
             ep["name"], seconds=ep_window * 3600, now=now)
         if summary is None:
@@ -3336,7 +3353,7 @@ def render_metrics(history, endpoints, now=None,
     lines.append("# TYPE healthcheck_latency_p95_alert gauge")
     for ep in endpoints:
         ep_window = endpoint_p95_window_hours(
-            ep, latency_p95_window_hours)
+            ep, latency_p95_window_hours, history=history)
         state = endpoint_latency_p95_alert(
             history, ep, now=now, window_hours=ep_window)
         if state["threshold_ms"] is None or state["p95_ms"] is None:
@@ -3367,7 +3384,7 @@ def render_metrics(history, endpoints, now=None,
     lines.append("# TYPE healthcheck_latency_p95_checks gauge")
     for ep in endpoints:
         ep_window = endpoint_p95_window_hours(
-            ep, latency_p95_window_hours)
+            ep, latency_p95_window_hours, history=history)
         state = endpoint_latency_p95_alert(
             history, ep, now=now, window_hours=ep_window)
         lines.append(
@@ -3384,7 +3401,7 @@ def render_metrics(history, endpoints, now=None,
     lines.append("# TYPE healthcheck_latency_p99_alert gauge")
     for ep in endpoints:
         ep_window = endpoint_p95_window_hours(
-            ep, latency_p95_window_hours)
+            ep, latency_p95_window_hours, history=history)
         state = endpoint_latency_p99_alert(
             history, ep, now=now, window_hours=ep_window)
         if state["threshold_ms"] is None or state["p99_ms"] is None:
@@ -3415,7 +3432,7 @@ def render_metrics(history, endpoints, now=None,
     lines.append("# TYPE healthcheck_latency_p99_checks gauge")
     for ep in endpoints:
         ep_window = endpoint_p95_window_hours(
-            ep, latency_p95_window_hours)
+            ep, latency_p95_window_hours, history=history)
         state = endpoint_latency_p99_alert(
             history, ep, now=now, window_hours=ep_window)
         lines.append(
@@ -3430,7 +3447,7 @@ def render_metrics(history, endpoints, now=None,
     lines.append("# TYPE healthcheck_latency_p95_window_hours gauge")
     for ep in endpoints:
         window = endpoint_p95_window_hours(
-            ep, latency_p95_window_hours)
+            ep, latency_p95_window_hours, history=history)
         lines.append(
             f'healthcheck_latency_p95_window_hours'
             f'{{name="{_prom_label(ep["name"])}"}} {window}')
@@ -4011,15 +4028,17 @@ def render_dashboard(history, endpoints, now=None,
         pct_text = latency_percentiles_text(
             history, name, now=now,
             window_hours=endpoint_p95_window_hours(
-                ep, latency_p95_window_hours))
+                ep, latency_p95_window_hours, history=history))
         p95_alert_text = endpoint_latency_p95_alert_text(
             history, ep, now=now, latency_p95_alerts=latency_p95_alerts,
             window_hours=endpoint_p95_window_hours(
-                ep, latency_p95_window_hours), sample_size=True)
+                ep, latency_p95_window_hours, history=history),
+            sample_size=True)
         p99_alert_text = endpoint_latency_p99_alert_text(
             history, ep, now=now, latency_p99_alerts=latency_p99_alerts,
             window_hours=endpoint_p95_window_hours(
-                ep, latency_p95_window_hours), sample_size=True)
+                ep, latency_p95_window_hours, history=history),
+            sample_size=True)
         budget_text = endpoint_latency_budget_text(
             ep, history=history)
         interval_text = endpoint_check_interval_text(

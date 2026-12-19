@@ -3544,6 +3544,21 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Remote read-back of the latency window:
+  `ApiStatusHistory` reads `latency_p95_window_hours` back,
+  so a re-served `GET /api/status` row, the latency p95/p99
+  snapshot rows and the `healthcheck_latency_p95_window_hours`
+  gauge keep the window a remote endpoint's percentiles and
+  alerts were judged over instead of the local default; an
+  older snapshot without the field, or a malformed one (null,
+  a bool, a string, a non-positive or non-finite number —
+  the generating instance always emits the effective window
+  as a positive number), falls back to that default, a
+  caller naming its own per-endpoint window wins over the
+  reported one, and an explicit per-call window still wins
+  over both. This completes the read-back set: every field
+  `GET /api/status` reports is now read back or derived from
+  fields that are — done in 0.178.0.
 - [x] Remote read-back of the last error:
   `ApiStatusHistory` reads `last_error` back, so a remote
   source's Last error column renders like a local
@@ -3698,6 +3713,41 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.178.0** — remote read-back of the latency window: the
+  follow-up 0.177.0 promised, the last reported field a
+  remote snapshot carried but did not read back. A remote
+  endpoint's percentiles and p95/p99 alerts were judged over
+  its `latency_p95_window_hours`, but a re-served
+  `GET /api/status` row, the latency snapshot rows and the
+  `healthcheck_latency_p95_window_hours` gauge all showed
+  the local default a bare endpoint reads as — a 1-hour p95
+  re-served as a 24-hour one. `ApiStatusHistory` now reads
+  it back into a reported state (`latency_window_state`; a
+  locally recorded history has no reported state, its window
+  still resolved from config), and
+  `endpoint_p95_window_hours` resolves a bare endpoint
+  against it before the local default, so every surface that
+  judges or names the window — dashboard, static status
+  page, `GET /api/status`, the latency snapshots, metrics,
+  the live alerts — keeps the window the figures were
+  scraped with. Honest limits: an older snapshot without
+  the field, or a malformed one (null, a bool, a string, a
+  non-positive or non-finite number — the generating
+  instance always emits the effective window as a positive
+  number, fractions included, so null is malformed here,
+  not a reported state), reports no state and falls back to
+  the local default, like the fields before it; a caller
+  naming its own per-endpoint window wins over the reported
+  one, and an explicit per-call window
+  (`?window_hours=N`, `--latency-p95-window-hours`) still
+  wins over both, exactly as it wins over a per-endpoint
+  override. This completes the read-back set: every field
+  `GET /api/status` reports is now read back or derived
+  from fields that are (`cert_expiry_days` / warning, the
+  remaining cooldown). Next: harden the figures that were
+  always read back without validation — a malformed
+  `latency_percentiles` dict is still returned as-is.
 
 - **0.177.0** — remote read-back of the last error: the
   follow-up 0.176.0 promised, the next reported field a

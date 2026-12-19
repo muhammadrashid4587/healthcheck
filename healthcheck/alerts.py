@@ -559,7 +559,7 @@ class LatencyP95Alerter:
         for ep in endpoints:
             name = ep["name"]
             window_hours = endpoint_p95_window_hours(
-                ep, self.window_hours)
+                ep, self.window_hours, history=history)
             state = endpoint_latency_p95_alert(
                 history, ep, now=ref, window_hours=window_hours)
             if not state["alert"]:
@@ -704,7 +704,7 @@ class LatencyP99Alerter:
         for ep in endpoints:
             name = ep["name"]
             window_hours = endpoint_p95_window_hours(
-                ep, self.window_hours)
+                ep, self.window_hours, history=history)
             state = endpoint_latency_p99_alert(
                 history, ep, now=ref, window_hours=window_hours)
             if not state["alert"]:

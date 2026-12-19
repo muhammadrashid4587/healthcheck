@@ -311,7 +311,7 @@ def _render_source(history, endpoints, generated, label=None,
         # source's figures end in the count its snapshot carries
         # beside the percentiles, bare when it carries none.
         p95_window = endpoint_p95_window_hours(
-            ep, latency_p95_window_hours)
+            ep, latency_p95_window_hours, history=history)
         pct_text = latency_percentiles_text(
             history, name, now=generated,
             window_hours=p95_window)

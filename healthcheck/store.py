@@ -506,6 +506,23 @@ class History:
         """The p99 twin of `latency_p95_alert_state`."""
         return None
 
+    def latency_window_state(self, name):
+        """The latency window a snapshot reported, or None.
+
+        A recorded history has no reported state: the window
+        comes from the endpoint's config (its own
+        `latency_p95_window_hours`, else the configured
+        default), so this returns None. A snapshot-backed
+        history (a remote instance's `GET /api/status`)
+        overrides it to read the reported
+        `latency_p95_window_hours` back, since it has no
+        endpoint config to judge from — a bare remote endpoint
+        would otherwise read as the local default window even
+        when its percentiles and alerts were judged over
+        another one.
+        """
+        return None
+
     def sla_breach_alert_state(self, name):
         """The SLA breach state a snapshot reported, or None.
 

@@ -13,7 +13,9 @@ status and its uptime figures (all-time, 24h, 7d, computed by the
 remote instance with the same rules), its latency percentiles and
 the p95/p99 latency-alert state it judged them against (threshold,
 alert, sample size, and when the breach alert fired), and its
-TLS certificate expiry with the warning window and when the
+window those percentiles and alerts were judged over
+(`latency_p95_window_hours`), its TLS certificate expiry with
+the warning window and when the
 cert-expiry alert fired, its SLA target with this month's
 breach, shortfall and when the breach alert fired, and its
 current outage with the fail streak, alert threshold, re-page
@@ -337,6 +339,43 @@ class ApiStatusHistory(History):
         The p99 twin of `latency_p95_alert_state`.
         """
         return self._latency_alert_state(name, "p99")
+
+    def latency_window_state(self, name):
+        """The snapshot's reported latency window, or None.
+
+        Reads `latency_p95_window_hours` back out of the
+        snapshot — the effective window the remote instance's
+        `GET /api/status` judged its percentiles and p95/p99
+        alert columns over (the endpoint's own override when
+        it sets one, else that instance's configured default),
+        so a re-served row, the latency snapshot rows and the
+        `healthcheck_latency_p95_window_hours` gauge keep the
+        window the figures were scraped with instead of the
+        local default a bare endpoint would otherwise read
+        as. The state carries the one field under its snapshot
+        name.
+
+        An older snapshot that does not carry the field at
+        all returns None — unknown, not the 24-hour default —
+        and so does a malformed one (null, a bool, a string, a
+        non-positive or non-finite number: the generating
+        instance always emits the effective window as a
+        positive number, fractions included, so anything else
+        is not a window it judged over): no state is invented,
+        and the local default applies, like the fields before
+        it. A caller naming its own per-endpoint window, or
+        an explicit per-call window, still wins over the
+        reported one (see `server.endpoint_p95_window_hours`).
+        """
+        ep = self._snapshot.get(name)
+        if ep is None or "latency_p95_window_hours" not in ep:
+            return None
+        window = ep["latency_p95_window_hours"]
+        if (isinstance(window, bool)
+                or not isinstance(window, (int, float))
+                or not math.isfinite(window) or window <= 0):
+            return None
+        return {"latency_p95_window_hours": window}
 
     def cert_expiry_alert_state(self, name):
         """The snapshot's reported cert-expiry state, or None.
