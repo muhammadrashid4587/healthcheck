@@ -3544,6 +3544,18 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Validated remote read-back of the timestamps:
+  `ApiStatusHistory` validates the scraped per-endpoint
+  `last_checked_at` and the snapshot's `generated_at`
+  (finite, positive epoch seconds, no bools) at load, like
+  the uptime/latency figures before them — a non-finite
+  figure (Python's json parses `Infinity`/`NaN`) or a
+  zero/negative time is not a snapshot the generating
+  instance emitted, so the source is rejected whole and
+  renders empty instead of backing the checked-at fallback
+  or the SLA month with an impossible stamp; explicit
+  `null` and an older snapshot without the fields still
+  pass — done in 0.181.0.
 - [x] Validated remote read-back of the uptime / latency
   figures: `ApiStatusHistory` validates the scraped
   `uptime_pct` / `uptime_24h_pct` / `uptime_7d_pct` /
@@ -3736,6 +3748,26 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.181.0** — validated remote read-back of the
+  timestamps: the hardening 0.180.0 named next.
+  `last_checked_at` was read back from a scraped snapshot
+  from the start, but only checked numeric at load — a
+  bool, a non-finite figure (Python's json parses
+  `Infinity`/`NaN`), or a zero/negative epoch rendered and
+  re-served verbatim — and `generated_at` was not checked
+  at all, even though it backs the synthesised entry's
+  checked-at fallback and the SLA month.
+  `ApiStatusHistory` now validates both at load like the
+  figures before them: each a finite, positive epoch
+  second, no bools. A malformed stamp rejects the snapshot
+  whole, so the source renders empty rather than showing
+  an impossible time beside the endpoints that were fine.
+  Honest limits: an explicit `null` (never checked / no
+  stamp) and an older snapshot without the fields still
+  pass, exactly as before, and the per-state alerted-at /
+  down-since / cert-expiry stamps are still only checked
+  positive — the next hardening step.
 
 - **0.180.0** — validated remote read-back of the uptime /
   latency figures: the hardening 0.179.0 named next. The

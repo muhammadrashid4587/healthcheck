@@ -140,14 +140,42 @@ class ApiStatusHistory(History):
                     f"remote endpoint {ep['name']!r}: latency_ms must "
                     f"be a finite, non-negative number or null, not "
                     f"{latency!r}")
+            # The timestamps are validated the same way: a
+            # last-checked time is a finite, positive epoch
+            # second — the generating instance stamps it from
+            # a recorded check — so a bool, a non-finite figure
+            # (JSON's Infinity/NaN parse in Python), or a
+            # zero/negative time is not a snapshot it emitted.
+            # Null (never checked) and a missing field (an
+            # older snapshot) still pass, exactly as before.
             checked_at = ep.get("last_checked_at")
-            if checked_at is not None and not isinstance(
-                    checked_at, (int, float)):
+            if checked_at is not None and (
+                    isinstance(checked_at, bool)
+                    or not isinstance(checked_at, (int, float))
+                    or not math.isfinite(checked_at)
+                    or checked_at <= 0):
                 raise ValueError(
                     f"remote endpoint {ep['name']!r}: last_checked_at "
-                    f"must be a number or null, not {checked_at!r}")
+                    f"must be a finite, positive epoch second or "
+                    f"null, not {checked_at!r}")
             self._snapshot[ep["name"]] = ep
-        self._generated_at = snapshot.get("generated_at")
+        # The snapshot's own stamp gets the same validation:
+        # it backs the synthesised entry's checked-at fallback
+        # and the SLA month, so a bool, non-finite, or
+        # zero/negative figure must not be judged from.
+        # Missing/null (an older snapshot) still passes and
+        # reads as no stamp, exactly as before.
+        generated_at = snapshot.get("generated_at")
+        if generated_at is not None and (
+                isinstance(generated_at, bool)
+                or not isinstance(generated_at, (int, float))
+                or not math.isfinite(generated_at)
+                or generated_at <= 0):
+            raise ValueError(
+                f"remote status snapshot: generated_at must be a "
+                f"finite, positive epoch second or null, not "
+                f"{generated_at!r}")
+        self._generated_at = generated_at
 
     def names(self):
         return sorted(self._snapshot)
