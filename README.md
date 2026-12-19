@@ -3544,6 +3544,18 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Validated remote read-back of the uptime / latency
+  figures: `ApiStatusHistory` validates the scraped
+  `uptime_pct` / `uptime_24h_pct` / `uptime_7d_pct` /
+  `uptime_30d_pct` (finite percentages in [0, 100]) and
+  `latency_ms` (finite, non-negative) at load, like their
+  types always were — a bool, a non-finite figure (Python's
+  json parses `Infinity`/`NaN`), 101% uptime or a negative
+  latency is not a snapshot the generating instance emitted,
+  so the source is rejected whole and renders empty instead
+  of showing or re-serving the impossible figure; explicit
+  `null` (no data yet) and an older snapshot without the
+  fields still pass — done in 0.180.0.
 - [x] Validated remote read-back of the latency percentiles:
   `ApiStatusHistory.latency_percentiles` validates the
   scraped dict's shape — exactly `{"p50", "p95", "p99"}`,
@@ -3724,6 +3736,24 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.180.0** — validated remote read-back of the uptime /
+  latency figures: the hardening 0.179.0 named next. The
+  uptime percentages and `latency_ms` were read back from a
+  scraped snapshot from the start, but only checked numeric
+  at load — 101% uptime, a negative latency, a bool, or a
+  non-finite figure (Python's json parses `Infinity`/`NaN`)
+  rendered on the status page and re-served verbatim.
+  `ApiStatusHistory` now validates them at load like their
+  types always were: each uptime a finite percentage in
+  [0, 100], `latency_ms` a finite, non-negative number, no
+  bools. A malformed figure rejects the snapshot whole, so
+  the source renders empty rather than showing an impossible
+  number beside the endpoints that were fine. Honest limits:
+  an explicit `null` (no data / no check yet) and an older
+  snapshot without the fields still pass, exactly as before,
+  and `last_checked_at` / `generated_at` are still only
+  checked numeric — the next hardening step.
 
 - **0.179.0** — validated remote read-back of the latency
   percentiles: the hardening 0.178.0 promised. The

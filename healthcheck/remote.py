@@ -108,14 +108,44 @@ class ApiStatusHistory(History):
                 raise ValueError(
                     f"remote endpoint {ep['name']!r} has unknown "
                     f"status {status!r}")
+            # The core figures are validated at load, like their
+            # types always were: an uptime is a finite percentage
+            # in [0, 100] and a latency a finite, non-negative
+            # number of milliseconds — the generating instance
+            # computes both that way, so a bool, a non-finite
+            # figure (JSON's Infinity/NaN parse in Python), or
+            # one out of range is not a snapshot it emitted, and
+            # the whole source renders empty rather than showing
+            # 101% uptime or a negative latency. Null (no data /
+            # no check yet) and a missing field (an older
+            # snapshot) still pass, exactly as before.
             for key in ("uptime_pct", "uptime_24h_pct", "uptime_7d_pct",
-                        "uptime_30d_pct",
-                        "latency_ms", "last_checked_at"):
+                        "uptime_30d_pct"):
                 value = ep.get(key)
-                if value is not None and not isinstance(value, (int, float)):
+                if value is not None and (
+                        isinstance(value, bool)
+                        or not isinstance(value, (int, float))
+                        or not math.isfinite(value)
+                        or not 0 <= value <= 100):
                     raise ValueError(
                         f"remote endpoint {ep['name']!r}: {key} must be "
-                        f"a number or null, not {value!r}")
+                        f"a finite percentage between 0 and 100 or "
+                        f"null, not {value!r}")
+            latency = ep.get("latency_ms")
+            if latency is not None and (
+                    isinstance(latency, bool)
+                    or not isinstance(latency, (int, float))
+                    or not math.isfinite(latency) or latency < 0):
+                raise ValueError(
+                    f"remote endpoint {ep['name']!r}: latency_ms must "
+                    f"be a finite, non-negative number or null, not "
+                    f"{latency!r}")
+            checked_at = ep.get("last_checked_at")
+            if checked_at is not None and not isinstance(
+                    checked_at, (int, float)):
+                raise ValueError(
+                    f"remote endpoint {ep['name']!r}: last_checked_at "
+                    f"must be a number or null, not {checked_at!r}")
             self._snapshot[ep["name"]] = ep
         self._generated_at = snapshot.get("generated_at")
 
