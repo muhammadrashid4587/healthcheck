@@ -154,9 +154,27 @@ class ApiStatusHistory(History):
         return dict(pct) if isinstance(pct, dict) else None
 
     def latency_summary(self, name, seconds=24 * 3600, now=None):
-        # A snapshot has percentiles but no sum or count of the
-        # latencies behind them, so there is no summary to report.
+        # A snapshot has percentiles but no sum of the latencies
+        # behind them, so there is no summary to report.
         return None
+
+    def latency_percentiles_checks(self, name, seconds=24 * 3600,
+                                   now=None):
+        # The count the remote instance reported beside its
+        # percentiles (`latency_percentiles_checks` in its
+        # /api/status payload), so its figures can be weighted
+        # like a local endpoint's. An older snapshot carries no
+        # count: return None rather than inventing one — in
+        # particular, never 0, which would claim no check ran
+        # behind figures that are right there.
+        ep = self._snapshot.get(name)
+        if ep is None:
+            return None
+        checks = ep.get("latency_percentiles_checks")
+        if isinstance(checks, bool) or not isinstance(checks, int) \
+                or checks < 0:
+            return None
+        return checks
 
 
 def _status_url(url):

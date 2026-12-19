@@ -465,6 +465,20 @@ class History:
         return {"p50": summary["p50"], "p95": summary["p95"],
                 "p99": summary["p99"]}
 
+    def latency_percentiles_checks(self, name, seconds=24 * 3600,
+                                   now=None):
+        """How many latency readings the percentiles are based on.
+
+        The `count` of the same `latency_summary` behind
+        `latency_percentiles`, over the same window with the same
+        rules (skipped / maintenance checks excluded, failed checks
+        included) — 0 when no recorded latencies fall in the
+        window, so a percentile from three checks can be told from
+        one from three thousand wherever the figures are shown.
+        """
+        summary = self.latency_summary(name, seconds=seconds, now=now)
+        return summary["count"] if summary is not None else 0
+
     def save(self, path):
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:

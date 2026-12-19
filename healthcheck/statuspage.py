@@ -61,8 +61,9 @@ latencies, ending in the sample size ("12.0 / 45.0 / 90.0 ms
 (3 checks)"), from the same `latency_percentiles_text` the
 dashboard reads, so the two pages can never disagree — "-"
 when the endpoint has no recorded latencies in the window; a
-remote source's snapshot carries the percentiles but no count
-of the readings behind them, so its figures stay bare. The
+remote source's figures end in the count its snapshot carries
+beside the percentiles, and stay bare when an older snapshot
+carries none. The
 Latency p95 alert column sits right after the percentiles, from
 the same `endpoint_latency_p95_alert_text` the dashboard reads,
 so the two pages can never disagree — "ALERT 812.3 > 400 ms"
@@ -276,8 +277,8 @@ def _render_source(history, endpoints, generated, label=None,
         # so the two pages can never disagree — "-" when the
         # endpoint has no recorded latencies in the window
         # (never checked, only skips / maintenance); a remote
-        # source's figures stay bare, as its snapshot carries
-        # no count of the readings behind them.
+        # source's figures end in the count its snapshot carries
+        # beside the percentiles, bare when it carries none.
         p95_window = endpoint_p95_window_hours(
             ep, latency_p95_window_hours)
         pct_text = latency_percentiles_text(

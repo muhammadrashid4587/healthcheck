@@ -359,10 +359,14 @@ def latency_percentiles_text(history, name, now=None, window_hours=24):
     endpoint has no p95/p99 threshold — or "-" when the endpoint
     has no recorded latencies in the window (never checked, or
     only skips / maintenance). A remote snapshot carries the
-    percentiles but no count of the readings behind them (its
-    `latency_summary` is None), so its figures stay bare rather
-    than inventing a count. Shared by the dashboard and the
-    static status page, so the two can never disagree.
+    percentiles and, from a new enough instance, the count of the
+    readings behind them (`latency_percentiles_checks` beside
+    `latency_percentiles` in its /api/status payload; its
+    `latency_summary` is still None, as a snapshot carries no sum),
+    so its figures end in the same note; an older snapshot carries
+    no count, and its figures stay bare rather than inventing one.
+    Shared by the dashboard and the static status page, so the two
+    can never disagree.
     """
     summary = history.latency_summary(
         name, seconds=window_hours * 3600, now=now)
@@ -374,8 +378,13 @@ def latency_percentiles_text(history, name, now=None, window_hours=24):
                                       now=now)
     if pct is None:
         return "-"
-    return (f"{pct['p50']:.1f} / {pct['p95']:.1f} / "
+    text = (f"{pct['p50']:.1f} / {pct['p95']:.1f} / "
             f"{pct['p99']:.1f} ms")
+    checks = history.latency_percentiles_checks(
+        name, seconds=window_hours * 3600, now=now)
+    if checks is not None:
+        text += _checks_note({"checks": checks})
+    return text
 
 
 def endpoint_latency_p95_alert(history, ep, now=None, window_hours=24):
@@ -709,6 +718,13 @@ def status_snapshot(history, endpoints, now=None,
     window the dashboard's percentiles column, the p95-alert
     surfaces, and `GET /metrics` read), or
     None when there are no recorded latencies in that window),
+    "latency_percentiles_checks" (how many latency readings those
+    percentiles are based on, over the same window — the summary's
+    own `count`, the same figure the dashboard's percentiles
+    column ends in; 0 when none ran in the window, so a script —
+    or a remote status-page source scraping this payload — can
+    weight a percentile from three checks against one from three
+    thousand),
     "latency_p95_threshold_ms" (the p95 threshold
     in ms the endpoint's windowed p95 must stay within — measured
     over the endpoint's window (24 by default — see
@@ -954,6 +970,9 @@ def status_snapshot(history, endpoints, now=None,
             "latency_p99_alerted_at": p99_alerted_at,
             "latency_percentiles": history.latency_percentiles(
                 name, seconds=p95_window * 3600, now=now),
+            "latency_percentiles_checks":
+                history.latency_percentiles_checks(
+                    name, seconds=p95_window * 3600, now=now),
             "last_error": history.last_error(name),
             "check_interval_s": ep.get("check_interval_s"),
             "retries": (cur.get("retries", 0) if cur is not None

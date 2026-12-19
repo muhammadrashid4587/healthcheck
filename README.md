@@ -257,8 +257,9 @@ endpoint, and serves a small status dashboard over `http.server`.
   24h/7d/30d, latency sparkline, latency p50 / p95 / p99 over the
   configured window (24 hours by default — see
   `latency_p95_window_hours` below — ending in the sample size,
-  `(3 checks)`; a remote source's figures stay bare, as its
-  snapshot carries no count), a Latency p95 alert column
+  `(3 checks)`; a remote source's figures end in the count its
+  snapshot carries beside the percentiles, bare when an older
+  snapshot carries none), a Latency p95 alert column
   right after the percentiles, and the Latency budget, Check every, and Retries
   columns after Latency, and the Alert at / Cooldown
   columns next to the Fail streak, plus the Method, Headers, HTTP
@@ -1342,7 +1343,10 @@ recovered on the retry — or `null` when never checked) and
 `latency_percentiles` (`{"p50", "p95", "p99"}` in ms over the
 configured window — 24 hours by default, see
 `latency_p95_window_hours` below — or `null` when no checks ran
-in that window),
+in that window), `latency_percentiles_checks` (how many latency
+readings those percentiles are based on, over the same window —
+`0` when none ran — so a script, or a remote status-page source
+scraping this payload, can weight the figures by sample size),
 `latency_p95_threshold_ms` (the p95 threshold in ms the
 endpoint's windowed p95 must stay within, or `null` when it has
 none) and `latency_p95_alert` (`true` when that p95 exceeds the
@@ -3435,8 +3439,41 @@ make test   # python3 -m unittest discover -s tests -v
   snapshot carries no count — so a no-threshold endpoint's
   percentiles can be weighted from the page too — done in
   0.164.0.
+- [x] Sample-size count in `GET /api/status` beside
+  `latency_percentiles`: `latency_percentiles_checks`, the
+  summary's own `count` over the same window, 0 when none ran
+  in the window — so a script can weight the percentiles, and
+  a remote status-page source scraping the payload shows the
+  count in its percentiles column too (bare for an older
+  snapshot that carries none) — done in 0.165.0.
 
 ## Changelog
+
+- **0.165.0** — sample-size count in `GET /api/status` beside
+  `latency_percentiles`: the count 0.164.0 promised. The
+  dashboard / static-page percentiles column gained
+  `(N checks)`, but the JSON payload still carried just the
+  figures, so a script could not weight them — and a remote
+  status-page source, which scrapes exactly this payload, had
+  to leave its figures bare. Each endpoint now also carries
+  `latency_percentiles_checks`: the `count` of the same
+  `History.latency_summary` behind the percentiles, over the
+  same per-endpoint window, 0 when no latency readings fall in
+  the window (beside a `null` `latency_percentiles`), through a
+  shared `History.latency_percentiles_checks` the tests pin
+  against the summary directly, across window changes, and with
+  skips / maintenance / out-of-window checks excluded. The
+  remote history reads the count back out of the snapshot, so a
+  remote source's percentiles column now ends in `(N checks)`
+  too; an older snapshot without the field (or a malformed
+  count) stays bare rather than inventing one — never
+  `(0 checks)` behind figures that are right there. Honest
+  limits: a snapshot still carries no latency sum, so a remote
+  source has no `latency_summary` and its p95/p99 alert columns
+  still cannot be judged from the snapshot. Next: carry
+  `latency_p95_checks` / `latency_p99_checks` in
+  `GET /api/status` beside the alert fields, so a script can
+  weight the alert booleans the same way.
 
 - **0.164.0** — sample-size count in the dashboard / static-page
   Latency p50 / p95 / p99 percentiles column: the count 0.163.0
