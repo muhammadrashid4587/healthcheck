@@ -24,7 +24,8 @@ interval, latency budget, retries spent on the most recent
 check, and the actual HTTP status that check returned), and
 the policy around those checks (retries spent across its
 recorded history, whether a failed check is retried, the
-endpoint it depends on, and its maintenance windows), but
+endpoint it depends on, and its maintenance windows), and
+how it is checked at all (its `type` — http or tcp), but
 no per-check records. So
 there is no latency sparkline and no incident list for a remote
 source — the page shows "-" for the sparkline and "No incidents
@@ -864,6 +865,43 @@ class ApiStatusHistory(History):
         """
         state = self.check_policy_state(name)
         return None if state is None else state["retries_total"]
+
+    def endpoint_type_state(self, name):
+        """The snapshot's reported check kind, or None.
+
+        Reads `type` back out of the snapshot — the same
+        field the remote instance's `GET /api/status` judged
+        its own row and its `healthcheck_type` gauge from, so
+        a re-served row and gauge keep the kind the endpoint
+        was scraped with (`tcp` for a bare connect check)
+        instead of the "http" a bare endpoint with no config
+        defaults to. The state carries the one field under
+        its snapshot name.
+
+        An older snapshot that does not carry `type` at all
+        returns None — unknown, not "http" — and so does a
+        malformed one (anything but "http", "tcp" or null: an
+        unknown kind, a differently-cased one, a non-string):
+        no state is invented, and the row and gauge fall back
+        to the "http" default a bare endpoint reads as, like
+        the retry setting falls back to on. An explicit null
+        is a reported state, though: the generating instance
+        reports null for a type the checker would reject as
+        unknown, so the state carries it and the re-served
+        row stays null and the gauge stays omitted, exactly
+        as the scraped payload had them. Fields that cannot
+        sit beside a kind (a method or status code beside
+        `tcp`) are not judged here: the states that read
+        those back already refuse them, so a re-served row
+        drops them rather than the kind.
+        """
+        ep = self._snapshot.get(name)
+        if ep is None or "type" not in ep:
+            return None
+        kind = ep["type"]
+        if kind is not None and kind not in ("http", "tcp"):
+            return None
+        return {"type": kind}
 
     def cert_expiry(self, name):
         """The snapshot's reported certificate expiry, or None.

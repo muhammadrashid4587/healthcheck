@@ -1356,7 +1356,9 @@ it was scraped with where the caller names none of its own),
 `expect_status` (the exact status the endpoint must return, or `null` when it accepts any 2xx/3xx), `type` (how the
 endpoint is checked — `http` or `tcp`, defaulting to `http` when
 unset, exactly as the checker dispatches it; `null` for a type the
-checker would reject as unknown), `method` (the HTTP
+checker would reject as unknown; a row re-served from a scraped
+snapshot keeps the kind it was scraped with where the caller
+names none of its own, a reported `null` included), `method` (the HTTP
 method the endpoint is checked with, or `null` when it uses the
 default GET — `null` for `tcp` endpoints too), `headers` (the names of the extra
 request headers the endpoint sends with its checks, sorted, or `null` when it
@@ -1657,7 +1659,9 @@ endpoint's headers, instead of hardcoding a copy of each
 endpoint's config),
 `healthcheck_type` (info-style gauge, 1 with a `type` label
 naming how the endpoint is checked — `http` or `tcp` — from
-the same value `GET /api/status` reads as `type`, so the gauge
+the same value `GET /api/status` reads as `type` (a row
+re-served from a scraped snapshot falls back to the kind it
+was scraped with), so the gauge
 and the API can never disagree; present even with no checks
 recorded, since it is config, not a reading, and an endpoint
 that sets no type reads as `http`, exactly as the checker
@@ -3523,6 +3527,18 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Remote read-back of the endpoint `type`:
+  `ApiStatusHistory` reads `type` back, so a re-served
+  `GET /api/status` row and the `healthcheck_type` gauge keep
+  the kind a remote endpoint was scraped with — `tcp` for a
+  bare connect check — instead of the `http` a bare endpoint
+  with no config defaults to; an older snapshot without the
+  field, or a malformed one (anything but `http` / `tcp` /
+  `null`), falls back to that same `http` default, an explicit
+  `null` is a reported state and stays `null` (gauge omitted),
+  a caller naming its own type wins, and HTTP-only fields
+  beside a `tcp` kind are dropped by the states that read
+  those back, not the kind — done in 0.175.0.
 - [x] Remote read-back of the check-policy fields:
   `ApiStatusHistory` reads `retries_total` /
   `retry_on_failure` / `depends_on` / `maintenance_windows`
@@ -3633,6 +3649,37 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.175.0** — remote read-back of the endpoint `type`: the
+  follow-up 0.174.0 promised, the next reported field a remote
+  snapshot carried but did not read back. A remote source's
+  endpoints carry no config, so a re-served `GET /api/status`
+  row and the `healthcheck_type` gauge reported every remote
+  endpoint as the bare-endpoint default `http` — a TCP connect
+  check included — though the scraped payload carried `type`
+  all along. `ApiStatusHistory` now reads it back into a
+  reported state (`endpoint_type_state`; a locally recorded
+  history has no reported state, its kind still coming from
+  the endpoint's config, defaulting to `http` exactly as the
+  checker dispatches an endpoint that sets none), and
+  `endpoint_type` falls back to the reported kind where the
+  caller names none of its own, so a re-served row and gauge
+  keep the kind they were scraped with. A caller naming its
+  own type — even an unknown one — wins over the reported
+  kind. Honest limits: an older snapshot without `type`, or a
+  malformed one (an unknown or differently-cased kind, a
+  non-string), reports no state and falls back to the `http`
+  default, like the retry setting falls back to on; an
+  explicit `null` is a reported state — the generating
+  instance reports it for a type the checker would reject as
+  unknown — so the re-served row stays `null` and the gauge
+  stays omitted, exactly as the scraped payload had them; and
+  HTTP-only fields beside a `tcp` kind (a method, an expected
+  or actual status code) are refused by the states that read
+  those back, so the re-served row drops them rather than the
+  kind. Next: the remaining reported fields a remote snapshot
+  does not read back (the downtime / incident aggregates)
+  beside their columns.
 
 - **0.174.0** — remote read-back of the check-policy fields:
   the follow-up 0.173.0 promised, the remaining reported

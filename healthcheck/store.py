@@ -575,6 +575,21 @@ class History:
         """
         return None
 
+    def endpoint_type_state(self, name):
+        """The check kind a snapshot reported, or None.
+
+        A recorded history has no reported state: how the
+        endpoint is checked comes from its config (defaulting
+        to "http" exactly as the checker dispatches an
+        endpoint that sets none), so this returns None. A
+        snapshot-backed history (a remote instance's
+        `GET /api/status`) overrides it to read the reported
+        `type` back, since it has no endpoint config to judge
+        from — a bare remote endpoint would otherwise read as
+        the "http" default even when it is checked over TCP.
+        """
+        return None
+
     def cert_expiry_alert_state(self, name):
         """The cert-expiry state a snapshot reported, or None.
 

@@ -165,17 +165,26 @@ def format_duration(seconds):
     return f"{secs}s"
 
 
-def endpoint_type(ep):
+def endpoint_type(ep, history=None):
     """How the endpoint is checked: "http", "tcp", or None.
 
     The configured ``type``, defaulting to "http" exactly as
     ``check_endpoint`` dispatches an endpoint that sets none.
     Anything else — None, empty, or a type the checker would
     reject as unknown — reads as None, so neither the API nor a
-    metrics label ever echoes an arbitrary config string.
-    Shared by ``GET /api/status`` and ``GET /metrics``, so the
-    two can never disagree.
+    metrics label ever echoes an arbitrary config string. When
+    the endpoint sets no type at all, the kind a
+    snapshot-backed `history` read back counts instead, so a
+    remote source's TCP endpoint re-serves as "tcp" (and a
+    reported null stays null) rather than the "http" default;
+    a caller naming its own type — even an unknown one — wins
+    over the reported kind. Shared by ``GET /api/status`` and
+    ``GET /metrics``, so the two can never disagree.
     """
+    if "type" not in ep and history is not None:
+        reported = history.endpoint_type_state(ep["name"])
+        if reported is not None:
+            return reported["type"]
     kind = ep.get("type", "http")
     return kind if kind in ("http", "tcp") else None
 
@@ -1010,8 +1019,12 @@ def status_snapshot(history, endpoints, now=None,
     fail"), "type" (how the endpoint is checked — "http" or
     "tcp", defaulting to "http" when unset, exactly as the
     checker dispatches it; None for a type the checker would
-    reject as unknown), "method" (the HTTP method the endpoint is checked
-    with, or None when it uses the default GET — None for tcp
+    reject as unknown; a snapshot-backed history falls back
+    to the kind it read back where the caller names none of
+    its own, so a re-served row keeps the kind it was
+    scraped with — a reported null included), "method" (the
+    HTTP method the endpoint is checked with, or None when it
+    uses the default GET — None for tcp
     endpoints too), "headers" (the names of the extra request
     headers the endpoint sends with its checks, sorted, or None
     when it sends none — the values are never exposed, since a
@@ -1331,7 +1344,7 @@ def status_snapshot(history, endpoints, now=None,
             "depends_on": depends_on,
             "maintenance_windows": windows,
             "expect_status": expect_status,
-            "type": endpoint_type(ep),
+            "type": endpoint_type(ep, history=history),
             "method": method,
             "headers": headers,
             "status_code": status_code,
@@ -3723,7 +3736,7 @@ def render_metrics(history, endpoints, now=None,
                  "1 when the type is a known check kind).")
     lines.append("# TYPE healthcheck_type gauge")
     for ep in endpoints:
-        kind = endpoint_type(ep)
+        kind = endpoint_type(ep, history=history)
         if kind is None:
             continue
         lines.append(
