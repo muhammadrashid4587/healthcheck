@@ -3544,6 +3544,18 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Validated remote read-back of the per-state stamps:
+  the latency p95/p99, cert-expiry and SLA-breach
+  alerted-at times, the cert expiry itself, the outage
+  start (`down_since`) and the last-paged time are each a
+  finite, positive epoch second on read-back, like
+  `last_checked_at` / `generated_at` before them — they
+  were only checked positive, and Infinity passes a
+  positive check while NaN passes every comparison, so
+  both read back verbatim (an infinite SLA alerted-at
+  crashed the month check); a non-finite stamp now
+  reports no state for its column, exactly as a
+  zero/negative one already did — done in 0.182.0.
 - [x] Validated remote read-back of the timestamps:
   `ApiStatusHistory` validates the scraped per-endpoint
   `last_checked_at` and the snapshot's `generated_at`
@@ -3748,6 +3760,28 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.182.0** — validated remote read-back of the per-state
+  stamps: the hardening 0.181.0 named next. The latency
+  p95/p99, cert-expiry and SLA-breach alerted-at times, the
+  cert expiry itself, the outage start (`down_since`) and
+  the last-paged time were only checked positive on
+  read-back — and Infinity passes a positive check while
+  NaN passes every comparison, so a scraped snapshot
+  carrying either (Python's json parses `Infinity`/`NaN`)
+  rendered and re-served it verbatim; an infinite SLA
+  alerted-at crashed the month check in `time.localtime`
+  outright. Each stamp is now a finite, positive epoch
+  second, no bools, like `last_checked_at` /
+  `generated_at` before them. A malformed stamp reports no
+  state for its column rather than rejecting the snapshot
+  whole, exactly as a zero/negative one already did — the
+  rest of the endpoint still renders. Honest limits: an
+  explicit `null` and an older snapshot without the fields
+  still pass, exactly as before, and the per-state numeric
+  settings beside the stamps (latency thresholds, the
+  cert warning window, the re-page cooldown) are still
+  only checked positive — the next hardening step.
 
 - **0.181.0** — validated remote read-back of the
   timestamps: the hardening 0.180.0 named next.

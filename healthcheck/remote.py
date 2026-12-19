@@ -412,6 +412,7 @@ class ApiStatusHistory(History):
         if alerted_at is not None and (
                 isinstance(alerted_at, bool)
                 or not isinstance(alerted_at, (int, float))
+                or not math.isfinite(alerted_at)
                 or alerted_at <= 0 or not alert):
             return None
         return {
@@ -494,8 +495,9 @@ class ApiStatusHistory(History):
         An older snapshot that does not carry `cert_expires_at`
         at all returns None — unknown, not "no certificate" —
         and so does a malformed or self-contradictory one (a
-        non-positive expiry or warning window, a bad alerted
-        time, an alerted time beside no certificate at all):
+        non-positive or non-finite expiry, a non-positive
+        warning window, a bad alerted time, an alerted time
+        beside no certificate at all):
         no state is invented, and the column stays "-". An
         explicit null expiry is a reported state, though: the
         remote endpoint saw no certificate, so the state
@@ -513,6 +515,7 @@ class ApiStatusHistory(History):
         if expires_at is not None and (
                 isinstance(expires_at, bool)
                 or not isinstance(expires_at, (int, float))
+                or not math.isfinite(expires_at)
                 or expires_at <= 0):
             return None
         warn_days = ep.get("cert_expiry_warn_days")
@@ -531,6 +534,7 @@ class ApiStatusHistory(History):
         if alerted_at is not None and (
                 isinstance(alerted_at, bool)
                 or not isinstance(alerted_at, (int, float))
+                or not math.isfinite(alerted_at)
                 or alerted_at <= 0 or expires_at is None):
             return None
         return {
@@ -614,6 +618,7 @@ class ApiStatusHistory(History):
         if alerted_at is not None:
             if (isinstance(alerted_at, bool)
                     or not isinstance(alerted_at, (int, float))
+                    or not math.isfinite(alerted_at)
                     or alerted_at <= 0 or target is None):
                 return None
             if month is not None:
@@ -677,6 +682,7 @@ class ApiStatusHistory(History):
         if down_since is not None and (
                 isinstance(down_since, bool)
                 or not isinstance(down_since, (int, float))
+                or not math.isfinite(down_since)
                 or down_since <= 0):
             return None
         streak = ep["consecutive_failures"]
@@ -716,6 +722,7 @@ class ApiStatusHistory(History):
         if last_alerted_at is not None and (
                 isinstance(last_alerted_at, bool)
                 or not isinstance(last_alerted_at, (int, float))
+                or not math.isfinite(last_alerted_at)
                 or last_alerted_at <= 0 or down_since is None
                 or last_alerted_at < down_since):
             return None
