@@ -305,10 +305,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   the time a cert-expiry alert fired for a local source. A remote
   source's Method / Headers cells render from the method and
   header names its snapshot reports, like a local endpoint's,
-  and its HTTP status cell shows the expected code it reports
-  (`expected 204, got -` — the actual code is not read back
-  yet; `-` for an older snapshot that carries no request
-  fields, or a malformed one). A remote
+  and its HTTP status cell shows the expected and actual codes
+  it reports (`expected 204, got 204`; `-` for an older
+  snapshot that carries no request fields, or a malformed
+  one). A remote
   source's Cert expires cell renders from the expiry, warning
   window and alerted-at time its snapshot reports, like a local
   endpoint's — `5d (soon) alerted 06:12` (`-` for an older
@@ -319,9 +319,13 @@ endpoint, and serves a small status dashboard over `http.server`.
   (`-` when it uses the global interval), and Retries is the
   retries spent on the most recent recorded check (`-` when never
   checked). All three come from the same helpers the dashboard
-  reads, so the two pages can never disagree; a remote source
-  shows `-` for all three, since its snapshot carries no endpoint
-  config and no per-check records.
+  reads, so the two pages can never disagree; a remote
+  source's three cells render from the interval, budget and
+  retries its snapshot reports, like a local endpoint's (`-`
+  for an older snapshot that carries no check fields, or a
+  malformed one), while a file source shows `-` for budget
+  and interval, since a history file carries no endpoint
+  config.
   The Latency p95 alert column is the same `ALERT 812.3 > 400 ms`
   figure the dashboard shows, right after the percentiles — from
   the same helper the dashboard reads, so the two pages can never
@@ -396,9 +400,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   older snapshot carries none); a
   snapshot carries no per-check records, so there is no latency
   sparkline and no incident list for a remote source; its
-  Method, Headers, HTTP status (expected code only), Cert
-  expires, Down since, Fail streak, Alert at, Cooldown, Latency
-  p95/p99 alert and SLA breach columns render from the fields
+  Method, Headers, HTTP status, Cert expires, Latency budget,
+  Check every, Retries, Down since, Fail streak, Alert at,
+  Cooldown, Latency p95/p99 alert and SLA breach columns
+  render from the fields
   its snapshot reports, while Depends on and Maintenance still
   show `-` there (a file source still shows its recorded HTTP
   status and cert expiry, but `-` for Method, Headers, Depends
@@ -3503,6 +3508,21 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Remote read-back of the check fields:
+  `ApiStatusHistory` reads `check_interval_s` /
+  `max_latency_ms` / `retries` / `status_code` back, so a
+  remote source's Latency budget / Check every / Retries cells
+  render like a local endpoint's — `500 ms`, `60 s`, `1` — and
+  its HTTP status cell shows the actual code (`expected 204,
+  got 204`); a non-positive interval or budget, retries
+  outside 0/1, a code outside 100-599, retries or a code
+  beside a status no check ran for, or a code beside a `tcp`
+  or unknown `type` is self-contradictory and stays `-`
+  (unknown retries is never an invented 0), a caller naming
+  its own interval or budget wins field by field, and a
+  re-served `GET /api/status` row (and the budget / interval /
+  status-code / retries gauges) keeps the check settings and
+  last result it was scraped with — done in 0.173.0.
 - [x] Remote read-back of the HTTP request fields:
   `ApiStatusHistory` reads `method` / `headers` /
   `expect_status` back, so a remote source's Method / Headers
@@ -3581,6 +3601,46 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.173.0** — remote read-back of the check fields: the
+  follow-up 0.172.0 promised, the last fields a remote
+  snapshot carried but did not read back. A remote source's
+  Latency budget, Check every and Retries cells still showed
+  `-`, and its HTTP status cell `expected 204, got -` — its
+  endpoints carry no config and its history no per-check
+  records — though the scraped payload carried
+  `check_interval_s`, `max_latency_ms`, `retries` and
+  `status_code` all along. `ApiStatusHistory` now reads those
+  back into a reported state (`check_state`, with the
+  synthesised current entry carrying the reported retries and
+  status code like a recorded check; a locally recorded
+  history has no reported state, its interval and budget still
+  coming from the endpoint's config and its retries and code
+  from its checks), so the dashboard/static-page text helpers
+  render a remote source's cells exactly as a local
+  endpoint's — `500 ms`, `60 s`, `1`, `expected 204, got 204`
+  — a re-served `GET /api/status` row keeps the interval,
+  budget, retries and code it was scraped with, and the
+  `healthcheck_max_latency_ms` /
+  `healthcheck_check_interval_seconds` /
+  `healthcheck_status_code` / `healthcheck_retries` gauges
+  carry the reported figures too. A caller naming its own
+  interval or budget wins field by field over the reported
+  one, and a recorded check's retries and code win over the
+  reported ones. Honest limits: a malformed field (a
+  non-positive or non-finite interval or budget, retries
+  outside 0/1, a status code outside 100-599), retries or a
+  code beside a status no check ran for (UNKNOWN / SKIPPED /
+  MAINTENANCE), a retry beside a skipped or maintenance
+  round, or a code beside a `tcp` or unknown `type` makes the
+  whole reported state unreadable and the cells stay `-`,
+  like the request fields — unknown retries is `null` / `-`,
+  never an invented 0, and its gauge is omitted; explicit
+  nulls are a reported state (global interval, no budget, no
+  code returned). Next: the remaining reported fields a
+  remote snapshot does not read back (`retries_total`,
+  `retry_on_failure`, `depends_on`, `maintenance_windows`)
+  beside their columns.
 
 - **0.172.0** — remote read-back of the HTTP request fields:
   the follow-up 0.171.0 promised, starting with the request

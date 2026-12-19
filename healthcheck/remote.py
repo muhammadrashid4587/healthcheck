@@ -17,8 +17,11 @@ TLS certificate expiry with the warning window and when the
 cert-expiry alert fired, its SLA target with this month's
 breach, shortfall and when the breach alert fired, and its
 current outage with the fail streak, alert threshold, re-page
-cooldown and when it last paged, and the HTTP request it is
+cooldown and when it last paged, the HTTP request it is
 checked with (method, extra header names, expected status),
+and how it is checked and last answered (its own check
+interval, latency budget, retries spent on the most recent
+check, and the actual HTTP status that check returned),
 but no per-check records. So
 there is no latency sparkline and no incident list for a remote
 source — the page shows "-" for the sparkline and "No incidents
@@ -36,6 +39,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 import urllib.error
 import urllib.request
@@ -112,11 +116,21 @@ class ApiStatusHistory(History):
         checked_at = ep.get("last_checked_at")
         if checked_at is None:
             checked_at = self._generated_at or time.time()
+        # The most recent check's reported facts, when the
+        # snapshot carries them readably: the synthesised entry
+        # carries them like a recorded one, so the HTTP status
+        # and Retries columns (and a re-served row) show what
+        # the remote check actually returned and spent. An
+        # older or malformed snapshot reports neither: the code
+        # stays None and retries stays None — unknown, never an
+        # invented 0.
+        reported = self.check_state(name) or {}
         entry = {
             "ok": status == "UP",
             "latency_ms": round(ep["latency_ms"], 1)
             if ep.get("latency_ms") is not None else 0.0,
-            "status_code": None,
+            "status_code": reported.get("status_code"),
+            "retries": reported.get("retries"),
             "error": None,
             "checked_at": checked_at,
             "skipped": status == "SKIPPED",
@@ -574,15 +588,16 @@ class ApiStatusHistory(History):
         `GET /api/status` judged its own Method / Headers / HTTP
         status columns from, so a remote source's columns render
         like a local endpoint's (`HEAD`, `Authorization,
-        X-Api-Key`, `expected 204, got -`) instead of "-" for
+        X-Api-Key`, `expected 204, got 204`) instead of "-" for
         want of endpoint config. The state carries those three
         fields under their snapshot names; `headers` is the
         sorted list of header names the payload carries (never
         values — those never leave the generating instance's
         config), or None when the check sends none. The actual
         status code is not part of the state: it is a per-check
-        fact, and a snapshot's is read back separately, so the
-        HTTP status cell still shows `got -` until then.
+        fact, read back separately by `check_state`, so the
+        HTTP status cell shows `got -` when that state is
+        absent or unreadable.
 
         An older snapshot that does not carry the three fields
         at all returns None — unknown, not "default GET, no
@@ -635,6 +650,88 @@ class ApiStatusHistory(History):
             "method": method,
             "headers": sorted(headers) if headers else None,
             "expect_status": expect_status,
+        }
+
+    def check_state(self, name):
+        """The snapshot's reported check settings/result, or None.
+
+        Reads `check_interval_s`, `max_latency_ms`, `retries`
+        and `status_code` back out of the snapshot — the same
+        fields the remote instance's `GET /api/status` judged
+        its own Check every / Latency budget / Retries / HTTP
+        status columns from, so a remote source's columns
+        render like a local endpoint's (`60 s`, `500 ms`, `1`,
+        `expected 204, got 204`) instead of "-" for want of
+        endpoint config or per-check records. The state carries
+        those four fields under their snapshot names; the
+        synthesised current entry carries the reported retries
+        and status code too, like a recorded check.
+
+        An older snapshot that does not carry the four fields
+        at all returns None — unknown, not "global interval,
+        no budget, no retries, no code" — and so does a
+        malformed or self-contradictory one (a non-positive
+        or non-finite interval or budget, retries outside
+        0/1, a status code outside 100-599, retries or a code
+        beside a status no check ran for, a retry beside a
+        skipped / maintenance round, a code beside a `tcp` or
+        unknown `type`): no state is invented, and the columns
+        stay "-". Explicit nulls are a reported state, though:
+        the remote endpoint uses the global interval, has no
+        latency budget, and (never checked, TCP, or no
+        response) returned no code, so the state carries them
+        and the columns show "-" for that reason instead.
+        """
+        ep = self._snapshot.get(name)
+        if ep is None or not all(
+                key in ep for key in ("check_interval_s",
+                                      "max_latency_ms", "retries",
+                                      "status_code")):
+            return None
+        for key in ("check_interval_s", "max_latency_ms"):
+            value = ep[key]
+            if value is not None and (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value <= 0):
+                return None
+        retries = ep["retries"]
+        if retries is not None and (
+                isinstance(retries, bool)
+                or not isinstance(retries, int)
+                or retries not in (0, 1)):
+            return None
+        status_code = ep["status_code"]
+        if status_code is not None and (
+                isinstance(status_code, bool)
+                or not isinstance(status_code, int)
+                or not 100 <= status_code <= 599):
+            return None
+        # Retries are None exactly when never checked (UNKNOWN)
+        # and 0/1 once a check round was recorded — a skipped
+        # or maintenance round ran no attempt that could be
+        # retried, so it always reports 0. A status code needs
+        # a check that actually ran over HTTP: none beside
+        # UNKNOWN / SKIPPED / MAINTENANCE, and none for tcp.
+        # An older snapshot with no `type` at all is not judged
+        # on it; an unknown type is one the checker rejects.
+        status = ep["status"]
+        if (retries is None) != (status == "UNKNOWN"):
+            return None
+        if status in ("SKIPPED", "MAINTENANCE") and retries != 0:
+            return None
+        if status in ("UNKNOWN", "SKIPPED", "MAINTENANCE") \
+                and status_code is not None:
+            return None
+        if "type" in ep and ep["type"] not in ("http", "tcp"):
+            return None
+        if ep.get("type") == "tcp" and status_code is not None:
+            return None
+        return {
+            "check_interval_s": ep["check_interval_s"],
+            "max_latency_ms": ep["max_latency_ms"],
+            "retries": retries,
+            "status_code": status_code,
         }
 
     def cert_expiry(self, name):

@@ -306,9 +306,10 @@ def endpoint_http_status_text(ep, cur, history=None):
     returned — TCP endpoints, never-checked, skipped, maintenance.
     `cur` is the endpoint's most recent recorded check, or None.
     When the endpoint asserts on no code of its own, the expected
-    code a snapshot-backed `history` read back counts instead, so
-    a remote source shows "expected 204, got -" (its snapshot's
-    actual code is not read back yet) instead of a bare "-".
+    code a snapshot-backed `history` read back counts instead,
+    and when `cur` carries no actual code, the one it read back
+    counts too, so a remote source shows "expected 204, got 204"
+    instead of a bare "-".
     Shared by the dashboard and the static status page.
     """
     expected = ep.get("expect_status")
@@ -316,6 +317,9 @@ def endpoint_http_status_text(ep, cur, history=None):
         reported = history.http_request_state(ep["name"]) or {}
         expected = reported.get("expect_status")
     actual = cur.get("status_code") if cur is not None else None
+    if actual is None and history is not None:
+        reported = history.check_state(ep["name"]) or {}
+        actual = reported.get("status_code")
     if expected is None and actual is None:
         return "-"
     if expected is None:
@@ -660,40 +664,58 @@ def endpoint_latency_p99_alert_text(history, ep, now=None,
     return text
 
 
-def endpoint_latency_budget_text(ep):
+def endpoint_latency_budget_text(ep, history=None):
     """The endpoint's latency budget, or "-".
 
     "500 ms" from `max_latency_ms`, "-" when the endpoint has no
-    budget. Shared by the dashboard and the static status page, so
+    budget. When the endpoint sets none, the budget a
+    snapshot-backed `history` read back counts instead, so a
+    remote source's column renders like a local endpoint's.
+    Shared by the dashboard and the static status page, so
     the two can never disagree.
     """
     budget = ep.get("max_latency_ms")
+    if budget is None and history is not None:
+        reported = history.check_state(ep["name"]) or {}
+        budget = reported.get("max_latency_ms")
     return f"{budget:g} ms" if budget is not None else "-"
 
 
-def endpoint_check_interval_text(ep):
+def endpoint_check_interval_text(ep, history=None):
     """The endpoint's own check interval, or "-".
 
     "60 s" from `check_interval_s`, "-" when the endpoint uses the
-    global interval. Shared by the dashboard and the static status
+    global interval. When the endpoint sets none, the interval a
+    snapshot-backed `history` read back counts instead, so a
+    remote source's column renders like a local endpoint's.
+    Shared by the dashboard and the static status
     page, so the two can never disagree.
     """
     interval = ep.get("check_interval_s")
+    if interval is None and history is not None:
+        reported = history.check_state(ep["name"]) or {}
+        interval = reported.get("check_interval_s")
     return f"{interval:g} s" if interval is not None else "-"
 
 
-def endpoint_retries_text(cur):
+def endpoint_retries_text(cur, ep=None, history=None):
     """Retries spent on the endpoint's most recent check, or "-".
 
     "1" when a first-attempt failure recovered on the retry, "0"
     when the first attempt decided it, "-" when the endpoint was
     never checked. `cur` is the endpoint's most recent recorded
-    check, or None. Shared by the dashboard and the static status
+    check, or None; a snapshot-backed history's synthesised
+    entry carries the retries its snapshot reported, and when
+    `cur` carries none the reported figure counts instead (with
+    `ep` naming the endpoint). Unknown stays "-", never an
+    invented 0. Shared by the dashboard and the static status
     page, so the two can never disagree.
     """
-    if cur is None:
-        return "-"
-    return str(cur.get("retries", 0))
+    retries = cur.get("retries", 0) if cur is not None else None
+    if retries is None and ep is not None and history is not None:
+        reported = history.check_state(ep["name"]) or {}
+        retries = reported.get("retries")
+    return "-" if retries is None else str(retries)
 
 
 def endpoint_last_error_text(history, name):
@@ -973,10 +995,15 @@ def status_snapshot(history, endpoints, now=None,
     it was scraped with),
     "check_interval_s" (the endpoint's own check
     interval in seconds, or None when it uses the global
-    `interval_seconds`),
+    `interval_seconds`; a snapshot-backed history falls back to
+    the interval / latency budget / retries / actual status code
+    it read back where the caller names none of its own, so a
+    re-served row keeps the check settings and last result it
+    was scraped with),
     "retries" (retries spent on the most recent recorded check — 0
     when the first attempt decided it, 1 when a first-attempt
-    failure recovered on the retry — or None when never checked)
+    failure recovered on the retry — or None when never checked
+    or, for a snapshot-backed history, unreported)
     and "retries_total" (retries spent across the recorded history,
     so a flapping endpoint's blips stay visible),
     "retry_on_failure" (whether a failed check is retried once
@@ -1214,6 +1241,28 @@ def status_snapshot(history, endpoints, now=None,
         # re-served row keeps the request config it was scraped
         # with only where the caller sets none.
         reported_request = history.http_request_state(name) or {}
+        # The check settings / last result a snapshot-backed
+        # history read back: a caller naming its own interval
+        # or budget wins over the reported one, and a recorded
+        # check's retries / status code win over the reported
+        # ones, so a re-served row keeps what it was scraped
+        # with only where the caller sets none.
+        reported_check = history.check_state(name) or {}
+        max_latency_ms = ep.get("max_latency_ms")
+        if max_latency_ms is None:
+            max_latency_ms = reported_check.get("max_latency_ms")
+        check_interval_s = ep.get("check_interval_s")
+        if check_interval_s is None:
+            check_interval_s = reported_check.get(
+                "check_interval_s")
+        status_code = cur.get("status_code") \
+            if cur is not None else None
+        if status_code is None:
+            status_code = reported_check.get("status_code")
+        if cur is None or cur.get("retries", 0) is None:
+            retries = reported_check.get("retries")
+        else:
+            retries = cur.get("retries", 0)
         expect_status = ep.get("expect_status")
         if expect_status is None:
             expect_status = reported_request.get("expect_status")
@@ -1232,8 +1281,7 @@ def status_snapshot(history, endpoints, now=None,
             "type": endpoint_type(ep),
             "method": method,
             "headers": headers,
-            "status_code": cur.get("status_code") if cur is not None
-                         else None,
+            "status_code": status_code,
             "cert_expires_at": expires_at,
             "cert_expiry_days": cert_expiry_days(expires_at, now=ref),
             "cert_expiry_warn_days": warn_days,
@@ -1254,7 +1302,7 @@ def status_snapshot(history, endpoints, now=None,
             "downtime_30d_seconds": history.downtime_seconds_window(
                 name, 30 * 24 * 3600, now=ref),
             "latency_ms": latency,
-            "max_latency_ms": ep.get("max_latency_ms"),
+            "max_latency_ms": max_latency_ms,
             # The state's own threshold, not the endpoint's: a
             # snapshot-backed history reports the threshold it
             # was judged against, and the row must carry the
@@ -1274,9 +1322,8 @@ def status_snapshot(history, endpoints, now=None,
                 history.latency_percentiles_checks(
                     name, seconds=p95_window * 3600, now=now),
             "last_error": history.last_error(name),
-            "check_interval_s": ep.get("check_interval_s"),
-            "retries": (cur.get("retries", 0) if cur is not None
-                        else None),
+            "check_interval_s": check_interval_s,
+            "retries": retries,
             "retries_total": history.retries_total(name),
             "retry_on_failure": ep.get("retry_on_failure", True),
             "last_checked_at": last,
@@ -2694,9 +2741,10 @@ def render_metrics(history, endpoints, now=None,
       single check may answer before it counts as DOWN, from
       the same config value ``GET /api/status`` reads as
       ``max_latency_ms``, so the gauge and the API can never
-      disagree. Omitted when the endpoint sets no budget —
-      there is no default to report — but present whenever one
-      is configured, even with no recorded latencies: the
+      disagree (a snapshot-backed history falls back to the
+      budget it read back). Omitted when the endpoint sets no
+      budget — there is no default to report — but present
+      whenever one is configured, even with no recorded latencies: the
       budget is config, not a reading, like
       ``healthcheck_latency_p95_threshold_ms``, so a rule can
       compare a latency series against it instead of
@@ -2823,8 +2871,9 @@ def render_metrics(history, endpoints, now=None,
       ``healthcheck_retries_total`` above. Present for every
       recorded round, skipped and maintenance included (0:
       no check ran, so no retry was spent), exactly as the API
-      reports ``retries`` for them; omitted only when the
-      endpoint was never checked, exactly as the API reports
+      reports ``retries`` for them; omitted when the
+      endpoint was never checked or a snapshot does not report
+      retries readably, exactly as the API reports
       ``null`` there — no data is not a clean first attempt.
       Entries recorded before retries existed carry no key and
       read as 0, like everywhere else retries are read.
@@ -3440,6 +3489,9 @@ def render_metrics(history, endpoints, now=None,
     for ep in endpoints:
         budget = ep.get("max_latency_ms")
         if budget is None:
+            reported = history.check_state(ep["name"]) or {}
+            budget = reported.get("max_latency_ms")
+        if budget is None:
             continue
         lines.append(
             f'healthcheck_max_latency_ms'
@@ -3461,6 +3513,9 @@ def render_metrics(history, endpoints, now=None,
     lines.append("# TYPE healthcheck_check_interval_seconds gauge")
     for ep in endpoints:
         interval = ep.get("check_interval_s")
+        if interval is None:
+            reported = history.check_state(ep["name"]) or {}
+            interval = reported.get("check_interval_s")
         if interval is None:
             continue
         lines.append(
@@ -3532,7 +3587,9 @@ def render_metrics(history, endpoints, now=None,
     lines.append("# TYPE healthcheck_retries gauge")
     for ep in endpoints:
         cur = history.current(ep["name"])
-        if cur is None:
+        if cur is None or cur.get("retries", 0) is None:
+            # Never checked, or a snapshot that does not report
+            # retries readably: unknown is omitted, not 0.
             continue
         lines.append(
             f'healthcheck_retries'
@@ -3856,9 +3913,12 @@ def render_dashboard(history, endpoints, now=None,
             history, ep, now=now, latency_p99_alerts=latency_p99_alerts,
             window_hours=endpoint_p95_window_hours(
                 ep, latency_p95_window_hours), sample_size=True)
-        budget_text = endpoint_latency_budget_text(ep)
-        interval_text = endpoint_check_interval_text(ep)
-        retries_text = endpoint_retries_text(cur)
+        budget_text = endpoint_latency_budget_text(
+            ep, history=history)
+        interval_text = endpoint_check_interval_text(
+            ep, history=history)
+        retries_text = endpoint_retries_text(
+            cur, ep=ep, history=history)
         # A breaching check still records its latency, so a slow
         # endpoint shows both numbers side by side: how slow it was
         # and what it was allowed to be.

@@ -543,6 +543,20 @@ class History:
         """
         return None
 
+    def check_state(self, name):
+        """The check settings/result a snapshot reported, or None.
+
+        A recorded history has no reported state: the interval
+        and latency budget come from the endpoint's config and
+        the retries and status code from its recorded checks,
+        so this returns None. A snapshot-backed history (a
+        remote instance's `GET /api/status`) overrides it to
+        read the reported interval / budget / retries / actual
+        status code back, since it has neither endpoint config
+        nor per-check records to judge from.
+        """
+        return None
+
     def cert_expiry_alert_state(self, name):
         """The cert-expiry state a snapshot reported, or None.
 

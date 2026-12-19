@@ -60,11 +60,11 @@ carries no cert fields, or a malformed one; a snapshot without
 the alerted-at field shows the days bare). A remote source's
 Method / Headers cells render from the method and header names
 its snapshot reports, like a local endpoint's, and its HTTP
-status cell shows the expected code it reports ("expected 204,
-got -" — the actual code is not read back yet); a file source
-still shows real HTTP status and Cert expires from its recorded
-checks, but "-" for Method and Headers, since a history file
-carries no endpoint config. The Latency p50 / p95 / p99 column is the
+status cell shows the expected and actual codes it reports
+("expected 204, got 204"); a file source still shows real HTTP
+status and Cert expires from its recorded checks, but "-" for
+Method and Headers, since a history file carries no endpoint
+config. The Latency p50 / p95 / p99 column is the
 nearest-rank percentiles over the last 24 hours of recorded
 latencies, ending in the sample size ("12.0 / 45.0 / 90.0 ms
 (3 checks)"), from the same `latency_percentiles_text` the
@@ -288,8 +288,8 @@ def _render_source(history, endpoints, generated, label=None,
         # header names and expected status, and those read back,
         # so its Method / Headers cells render like a local
         # endpoint's and its HTTP status cell shows the expected
-        # code ("expected 204, got -" — the actual code is not
-        # read back yet); a file source still shows its recorded
+        # and actual codes ("expected 204, got 204"); a file
+        # source still shows its recorded
         # HTTP status and cert expiry, but "-" for Method and
         # Headers, since a history file carries no config.
         method_text = endpoint_method_text(ep, history=history)
@@ -358,14 +358,18 @@ def _render_source(history, endpoints, generated, label=None,
         # none); Check every is its `check_interval_s` ("-" when
         # it uses the global interval); Retries is the retries
         # spent on the most recent recorded check ("-" when never
-        # checked). An extra source's endpoints carry no config,
-        # so they show "-" for budget and interval; a file source
-        # still shows its recorded retries, while a remote source
-        # shows "-" for all three — its snapshot carries no
-        # per-check records.
-        budget_text = endpoint_latency_budget_text(ep)
-        interval_text = endpoint_check_interval_text(ep)
-        retries_text = endpoint_retries_text(cur)
+        # checked). A remote source's snapshot reports its
+        # interval, budget and retries, and those read back, so
+        # its cells render like a local endpoint's; a file
+        # source still shows its recorded retries but "-" for
+        # budget and interval, since a history file carries no
+        # endpoint config.
+        budget_text = endpoint_latency_budget_text(
+            ep, history=history)
+        interval_text = endpoint_check_interval_text(
+            ep, history=history)
+        retries_text = endpoint_retries_text(
+            cur, ep=ep, history=history)
         # Last error, right after the latency sparkline and before
         # Last check, exactly as the dashboard shows it — from the
         # same helper the dashboard reads, so the two pages can
