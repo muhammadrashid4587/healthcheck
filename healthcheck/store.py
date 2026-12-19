@@ -609,6 +609,18 @@ class History:
         """
         return None
 
+    def last_error_state(self, name):
+        """The last-error state a snapshot reported, or None.
+
+        A recorded history has no reported state: the most
+        recent failure is judged live from its checks
+        (`last_error`), so this returns None. A snapshot-backed
+        history (a remote instance's `GET /api/status`)
+        overrides it to read the reported `last_error` back,
+        since it has no per-check records to judge from.
+        """
+        return None
+
     def cert_expiry_alert_state(self, name):
         """The cert-expiry state a snapshot reported, or None.
 

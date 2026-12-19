@@ -347,9 +347,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   most recent failed check that actually ran (`-` when it never
   failed), from the same helper the dashboard reads, so the two
   pages can never disagree; it stays after a later success, so a
-  recovered endpoint still shows why it last failed, and a remote
-  source shows `-`, since its snapshot carries no per-check
-  records.
+  recovered endpoint still shows why it last failed; a remote
+  source's cell renders from the error its snapshot reports,
+  like a local endpoint's (`-` for an older snapshot that
+  carries none, or a malformed one).
   The SLA breach column is the same `BREACH -X.Xpp` figure the
   dashboard shows, right after Last error — from the same helper
   the dashboard reads, so the two pages can never disagree.
@@ -411,8 +412,9 @@ endpoint, and serves a small status dashboard over `http.server`.
   reports; its
   Method, Headers, HTTP status, Cert expires, Latency budget,
   Check every, Retries, Down since, Fail streak, Alert at,
-  Cooldown, Latency p95/p99 alert, SLA breach, Depends on,
-  Maintenance and Downtime columns render from the fields its
+  Cooldown, Latency p95/p99 alert, Last error, SLA breach,
+  Depends on, Maintenance and Downtime columns render from the
+  fields its
   snapshot reports (a file source still shows its recorded
   HTTP status and cert expiry, but `-` for Method, Headers,
   Depends on, and
@@ -3542,6 +3544,20 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Remote read-back of the last error:
+  `ApiStatusHistory` reads `last_error` back, so a remote
+  source's Last error column renders like a local
+  endpoint's — the error string of its most recent failed
+  check, staying after a later success — and a re-served
+  `GET /api/status` row keeps the error it was scraped
+  with; an older snapshot without the field, or a malformed
+  or self-contradictory one (a non-string error, an error
+  beside a never-checked UNKNOWN, or no error beside a DOWN
+  status, a readable fail streak, or reported incidents),
+  stays `-`, an explicit `null` is a reported state (never
+  failed), and a SKIPPED / MAINTENANCE endpoint may carry an
+  older error, since those rounds neither set nor clear it
+  — done in 0.177.0.
 - [x] Remote read-back of the downtime / incident
   aggregates: `ApiStatusHistory` reads
   `downtime_24h_seconds` / `downtime_7d_seconds` /
@@ -3682,6 +3698,41 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.177.0** — remote read-back of the last error: the
+  follow-up 0.176.0 promised, the next reported field a
+  remote snapshot carried but did not read back. A remote
+  source's Last error column still showed `-` — its history
+  has no per-check records — though the scraped payload
+  carried `last_error` all along. `ApiStatusHistory` now
+  reads it back into a reported state (`last_error_state`,
+  with `last_error` answering from the same state; a
+  locally recorded history has no reported state, its most
+  recent failure still judged from its checks), so a remote
+  source's Last error column renders exactly as a local
+  endpoint's — the error stays after a later success, so a
+  recovered endpoint still shows why it last failed — a
+  re-served `GET /api/status` row keeps the error it was
+  scraped with, and a DOWN endpoint's synthesised current
+  entry carries it like a recorded failed check. The string
+  is opaque and carried verbatim, an empty one included (a
+  check whose exception stringified empty records exactly
+  that, and the column shows `-` for it either way).
+  Honest limits: an older snapshot without `last_error`, or
+  a malformed or self-contradictory one (a non-string
+  error, an error beside a never-checked UNKNOWN status,
+  or no error beside a DOWN status, a readable fail streak,
+  or reported incidents — a failed check always records its
+  error, so a failure the snapshot itself reports cannot
+  sit beside no error at all), reports no state and falls
+  back to `-`, like the fields before it; an explicit
+  `null` is a reported state (the remote endpoint never
+  failed) and shows `-` for that reason instead; and a
+  SKIPPED or MAINTENANCE endpoint may carry an older error,
+  since those rounds never ran and neither set nor clear
+  it, exactly as a local history keeps it across them.
+  Next: the remaining reported field a remote snapshot does
+  not read back (the latency window) beside its columns.
 
 - **0.176.0** — remote read-back of the downtime / incident
   aggregates: the follow-up 0.175.0 promised, the last

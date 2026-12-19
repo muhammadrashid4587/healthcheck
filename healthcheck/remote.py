@@ -25,14 +25,17 @@ check, and the actual HTTP status that check returned), and
 the policy around those checks (retries spent across its
 recorded history, whether a failed check is retried, the
 endpoint it depends on, and its maintenance windows),
-how it is checked at all (its `type` — http or tcp), and
-its downtime / incident aggregates (the outage time in the
+how it is checked at all (its `type` — http or tcp), its
+downtime / incident aggregates (the outage time in the
 last 24h / 7d / 30d, its recent incidents, and their
-duration histogram), but no per-check records. So there is
+duration histogram), and why it last failed (the error
+string of its most recent failed check), but no per-check
+records. So there is
 no latency sparkline for a remote source — the page shows
 "-" for the sparkline rather than inventing one from one
-sample — while its Downtime column and incident list render
-from the aggregates its snapshot reports. A remote endpoint
+sample — while its Downtime column, incident list and Last error
+column render from the aggregates and error its snapshot
+reports. A remote endpoint
 that is DOWN at scrape time is still counted down in the
 section banner, like a local one.
 
@@ -143,13 +146,22 @@ class ApiStatusHistory(History):
         # names none.
         policy = self.check_policy_state(name) or {}
         depends_on = policy.get("depends_on")
+        # A DOWN endpoint's most recent check is a failed one,
+        # so the error its snapshot reported as `last_error`
+        # is that check's error: the synthesised entry carries
+        # it like a recorded one. For any other status the
+        # reported error may belong to an older check (a
+        # recovered endpoint keeps it), so the entry does not
+        # claim it as its own.
+        last_error = (self.last_error(name)
+                      if status == "DOWN" else None)
         entry = {
             "ok": status == "UP",
             "latency_ms": round(ep["latency_ms"], 1)
             if ep.get("latency_ms") is not None else 0.0,
             "status_code": reported.get("status_code"),
             "retries": reported.get("retries"),
-            "error": None,
+            "error": last_error,
             "checked_at": checked_at,
             "skipped": status == "SKIPPED",
             "depends_on": depends_on,
@@ -921,6 +933,83 @@ class ApiStatusHistory(History):
         """
         state = self.cert_expiry_alert_state(name)
         return None if state is None else state["cert_expires_at"]
+
+    def last_error_state(self, name):
+        """The snapshot's reported last-error state, or None.
+
+        Reads `last_error` back out of the snapshot — the
+        same field the remote instance's `GET /api/status`
+        judged its own Last error column from, so a remote
+        source's column renders like a local endpoint's (the
+        error stays after a later success, so a recovered
+        endpoint still shows why it last failed) instead of a
+        bare "-" for want of per-check records, and a
+        re-served row keeps the error it was scraped with.
+        The state carries the one field under its snapshot
+        name. The string is opaque — it is whatever the
+        failing check recorded, carried verbatim (an empty
+        string included: a check whose exception stringified
+        empty records exactly that, and the column shows "-"
+        for it either way).
+
+        An older snapshot that does not carry `last_error`
+        at all returns None — unknown, not "never failed" —
+        and so does a malformed or self-contradictory one (a
+        non-string error, an error beside a never-checked
+        UNKNOWN status, or no error beside a DOWN status, a
+        readable fail streak, or reported incidents — a
+        failed check always records its error, so a failure
+        the snapshot itself reports cannot sit beside no
+        error at all): no state is invented, and the column
+        stays "-". An explicit null is a reported state,
+        though: the remote endpoint never failed, so the
+        state carries it and the column shows "-" for that
+        reason instead. A SKIPPED or MAINTENANCE endpoint may
+        carry an older error — skips and maintenance rounds
+        never failed, so they neither set nor clear it,
+        exactly as a local history keeps it across them.
+        """
+        ep = self._snapshot.get(name)
+        if ep is None or "last_error" not in ep:
+            return None
+        error = ep["last_error"]
+        if error is not None and not isinstance(error, str):
+            return None
+        status = ep["status"]
+        if status == "UNKNOWN" and error is not None:
+            return None
+        if error is None:
+            # A failure the snapshot itself reports — a
+            # confirmed outage, a readable run of consecutive
+            # failures, or a reported incident — was a check
+            # that ran and failed, and such a check always
+            # records its error. Only readable figures are
+            # judged; a malformed streak or incident list
+            # fails its own state, not this one.
+            streak = ep.get("consecutive_failures")
+            incidents = ep.get("recent_incidents")
+            if (status == "DOWN"
+                    or (isinstance(streak, int)
+                        and not isinstance(streak, bool)
+                        and streak > 0)
+                    or (isinstance(incidents, list)
+                        and incidents)):
+                return None
+        return {"last_error": error}
+
+    def last_error(self, name):
+        """The snapshot's reported last error, or None.
+
+        From the same reported state `last_error_state`
+        reads back, so an older, malformed or
+        self-contradictory snapshot shows no error at all
+        rather than one its own status contradicts — unknown
+        and never-failed both read as None here, exactly as
+        a local history with no failed check does, and the
+        column shows "-" for either.
+        """
+        state = self.last_error_state(name)
+        return None if state is None else state["last_error"]
 
     def downtime_incident_state(self, name):
         """The snapshot's reported downtime/incident aggregates.

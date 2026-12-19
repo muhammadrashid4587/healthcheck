@@ -17,7 +17,8 @@ the percentiles, a Last error column after the sparkline
 (the error string of the most recent failed check that actually
 ran, "-" when the endpoint never failed — from the same
 `endpoint_last_error_text` the dashboard reads, so the two pages
-can never disagree), and the Alert at / Cooldown
+can never disagree; a remote source renders the error its
+snapshot reports, like a local endpoint's), and the Alert at / Cooldown
 columns next to the Fail streak, plus the Method, Headers, HTTP
 status and Cert expires columns after the Cooldown column — plus a
 recent-incidents list
@@ -380,9 +381,10 @@ def _render_source(history, endpoints, generated, label=None,
         # failed check that actually ran ("-" when the endpoint
         # never failed); it stays after a later success, so a
         # recovered endpoint still shows why it last failed. A
-        # remote source shows "-" — its snapshot carries no
-        # per-check records — and a file source shows its recorded
-        # failure, like a local one.
+        # remote source renders the error its snapshot reports,
+        # like a local endpoint's ("-" for an older snapshot
+        # that carries none, or a malformed one); a file source
+        # shows its recorded failure, like a local one.
         last_error_text = endpoint_last_error_text(history, name)
         # Depends on / Maintenance, right after Cert expires and
         # before Uptime, exactly as the dashboard shows them — from
