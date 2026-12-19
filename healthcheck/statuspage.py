@@ -49,8 +49,11 @@ and Maintenance is the endpoint's declared windows ("Sat
 02:00–04:00", several joined with "; ", "-" when it declares none),
 from the same `endpoint_depends_on_text` and
 `endpoint_maintenance_text` the dashboard reads, so the two pages
-can never disagree; an extra source's endpoints carry no config, so
-they show "-" for both. A static snapshot carries no alert
+can never disagree; a remote source's cells render from the
+dependency and windows its snapshot reports, like a local
+endpoint's ("-" for an older snapshot that carries no policy
+fields, or a malformed one), while a file source's endpoints
+carry no config, so they show "-" for both. A static snapshot carries no alert
 records, so unlike the live dashboard the page does not append
 the time a cert-expiry alert fired for a local source; a remote
 source's snapshot reports the expiry, warning window and
@@ -388,12 +391,14 @@ def _render_source(history, endpoints, generated, label=None,
         # `depends_on` ("-" when the endpoint has no dependency);
         # Maintenance is the endpoint's declared windows ("Sat
         # 02:00–04:00", several joined with "; ", "-" when it
-        # declares none). An extra source's endpoints carry no
-        # config, so they show "-" for both — a file source's
-        # recorded checks cannot supply them, and a remote source
-        # shows "-" for them too, like the other config columns.
-        depends_text = endpoint_depends_on_text(ep)
-        maintenance_text = endpoint_maintenance_text(ep)
+        # declares none). A remote source's snapshot reports its
+        # dependency and windows, and those read back, so its
+        # cells render like a local endpoint's; a file source
+        # shows "-" for both, since a history file carries no
+        # endpoint config.
+        depends_text = endpoint_depends_on_text(ep, history=history)
+        maintenance_text = endpoint_maintenance_text(
+            ep, history=history)
         # Downtime in the last 30 days, right after Uptime 30d —
         # the outage time inside the same window the 30d uptime
         # covers, from the same helper the API's

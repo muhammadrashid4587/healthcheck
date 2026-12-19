@@ -379,8 +379,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   the endpoint has no dependency) and Maintenance is the
   endpoint's declared windows (`Sat 02:00–04:00`, several joined
   with `; `, `-` when it declares none), from the same helpers the
-  dashboard reads, so the two pages can never disagree; an extra
-  source's endpoints carry no config, so they show `-` for both.
+  dashboard reads, so the two pages can never disagree; a remote
+  source's two cells render from the dependency and windows its
+  snapshot reports, like a local endpoint's (`-` for an older
+  snapshot that carries no policy fields, or a malformed one),
+  while a file source's endpoints carry no config, so they show
+  `-` for both.
   Combine with `--once` to check first, then render.
   `--status-page-source LABEL=PATH` (repeatable) merges another
   healthcheck instance's persisted history into the same page under
@@ -402,12 +406,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   sparkline and no incident list for a remote source; its
   Method, Headers, HTTP status, Cert expires, Latency budget,
   Check every, Retries, Down since, Fail streak, Alert at,
-  Cooldown, Latency p95/p99 alert and SLA breach columns
-  render from the fields
-  its snapshot reports, while Depends on and Maintenance still
-  show `-` there (a file source still shows its recorded HTTP
-  status and cert expiry, but `-` for Method, Headers, Depends
-  on, and Maintenance, since a history file carries no endpoint
+  Cooldown, Latency p95/p99 alert, SLA breach, Depends on and
+  Maintenance columns render from the fields its snapshot
+  reports (a file source still shows its recorded HTTP status
+  and cert expiry, but `-` for Method, Headers, Depends on, and
+  Maintenance, since a history file carries no endpoint
   config), and an
   unreachable instance (or bad JSON) logs a warning and renders
   empty rather than failing the page.
@@ -1347,8 +1350,10 @@ other tools: `{"generated_at": <epoch>, "endpoints": [...]}` with one
 object per endpoint — `name`, `status` (UP / DOWN / SKIPPED /
 MAINTENANCE / UNKNOWN, same rules as the dashboard), `depends_on`
 (name or `null`), `maintenance_windows` (list of `start` / `end` /
-`days`), `expect_status` (the exact status the endpoint must
-return, or `null` when it accepts any 2xx/3xx), `type` (how the
+`days`; a row re-served from a scraped snapshot keeps the
+dependency, windows, retries total and effective retry setting
+it was scraped with where the caller names none of its own),
+`expect_status` (the exact status the endpoint must return, or `null` when it accepts any 2xx/3xx), `type` (how the
 endpoint is checked — `http` or `tcp`, defaulting to `http` when
 unset, exactly as the checker dispatches it; `null` for a type the
 checker would reject as unknown), `method` (the HTTP
@@ -1381,7 +1386,9 @@ or `null` when it uses the global `interval_seconds`),
 `retries` (retries spent on the most recent recorded check — `0`
 when the first attempt decided it, `1` when a first-attempt failure
 recovered on the retry — or `null` when never checked) and
-`retries_total` (retries spent across the recorded history),
+`retries_total` (retries spent across the recorded history;
+`null` for a row re-served from a snapshot that does not report
+a total readably — unknown, never an invented `0`),
 `latency_percentiles` (`{"p50", "p95", "p99"}` in ms over the
 configured window — 24 hours by default, see
 `latency_p95_window_hours` below — or `null` when no checks ran
@@ -1555,7 +1562,10 @@ the retry recovered so the check recorded UP, stay visible to a
 scrape and a rule can `rate()` it to warn on rising flakiness
 before it confirms down; always present, even at 0, like
 `healthcheck_checks_total`, so a never-checked endpoint is 0 and
-the series is safe to alert on; the bounded history can truncate
+the series is safe to alert on — a row re-served from a scraped
+snapshot carries the total it was scraped with, omitted when the
+snapshot does not report one readably, exactly as the API
+reports `null` there; the bounded history can truncate
 a very long past, so it counts the retries still recorded),
 `healthcheck_last_checked_timestamp_seconds` (gauge, epoch
 seconds when the endpoint's most recent recorded round ran,
@@ -1590,10 +1600,12 @@ is retried once before it counts, 0 when retries are disabled
 for the endpoint — its effective `retry_on_failure`, its own
 setting over the config's global one over the default on, with
 `--no-retry-on-failure` winning, resolved onto the endpoint at
-startup and on reload, from the same config value
-`GET /api/status` reads as `retry_on_failure`, so the gauge
-and the API can never disagree; always present, even with no
-checks recorded, since it is config, not a reading, and there
+startup and on reload — a row re-served from a scraped snapshot
+falls back to the effective setting it was scraped with — from
+the same config value `GET /api/status` reads as
+`retry_on_failure`, so the gauge and the API can never
+disagree; always present, even with no checks recorded, since
+it is config, not a reading, and there
 is a default to report — so a scrape can tell a clean
 `healthcheck_retries` 0, first attempt passed with retries
 armed, from a disabled one where no retry was ever going to
@@ -1601,9 +1613,10 @@ run, instead of hardcoding a copy of each endpoint's config),
 `healthcheck_depends_on` (info-style gauge, 1 with a
 `depends_on` label naming the endpoint that must be UP for
 this one to be checked at all, from the same config value
-`GET /api/status` reads as `depends_on`, so the gauge and
-the API can never disagree; present whenever a dependency
-is configured, even with no checks recorded, since it is
+`GET /api/status` reads as `depends_on` (a row re-served from a
+scraped snapshot falls back to the dependency it was scraped
+with), so the gauge and the API can never disagree; present
+whenever a dependency is configured, even with no checks recorded, since it is
 config, not a reading, and omitted when the endpoint
 declares none, exactly as the API reports `null` there —
 there is no dependency to name, and an empty label would
@@ -1657,9 +1670,11 @@ group or join series by check kind, instead of hardcoding a
 copy of each endpoint's config),
 `healthcheck_maintenance_windows` (gauge, how many recurring
 maintenance windows the endpoint declares — the length of the
-same `maintenance_windows` list `GET /api/status` reports, so
-the gauge and the API can never disagree; always present, even
-with no checks recorded and even when the count is 0, since it
+same `maintenance_windows` list `GET /api/status` reports (a
+row re-served from a scraped snapshot falls back to the windows
+it was scraped with), so the gauge and the API can never
+disagree; always present, even with no checks recorded and
+even when the count is 0, since it
 is config, not a reading, and 0 is the true count exactly as
 the API reports `[]` there, and omitted only for a non-list
 value, which config load rejects; only the count is ever
@@ -3508,6 +3523,23 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Remote read-back of the check-policy fields:
+  `ApiStatusHistory` reads `retries_total` /
+  `retry_on_failure` / `depends_on` / `maintenance_windows`
+  back, so a remote source's Depends on / Maintenance cells
+  render like a local endpoint's — `db`, `Sat 02:00–04:00` —
+  and a re-served row keeps the retries total and effective
+  retry setting it was scraped with instead of an invented
+  `0` / on; a negative or non-integer total, a non-boolean
+  retry setting, a dependency that is not another endpoint in
+  the snapshot or that cycles back, a window list config load
+  would reject, a total beside a never-checked status, or a
+  total smaller than the last check alone spent is
+  self-contradictory and stays `-` (unknown total is `null`,
+  never an invented 0), a caller naming its own dependency /
+  windows / retry setting wins field by field, and the
+  retries-total / retry / dependency / window-count gauges
+  carry the reported policy too — done in 0.174.0.
 - [x] Remote read-back of the check fields:
   `ApiStatusHistory` reads `check_interval_s` /
   `max_latency_ms` / `retries` / `status_code` back, so a
@@ -3601,6 +3633,49 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.174.0** — remote read-back of the check-policy fields:
+  the follow-up 0.173.0 promised, the remaining reported
+  fields beside their columns. A remote source's Depends on
+  and Maintenance cells still showed `-`, and a re-served
+  `GET /api/status` row reported an invented `retries_total`
+  of 0 and `retry_on_failure` on — its endpoints carry no
+  config and its history no per-check records — though the
+  scraped payload carried `retries_total`,
+  `retry_on_failure`, `depends_on` and `maintenance_windows`
+  all along. `ApiStatusHistory` now reads those back into a
+  reported state (`check_policy_state`, with `retries_total`
+  answering from the same state and the synthesised current
+  entry carrying the reported dependency like a recorded
+  skip; a locally recorded history has no reported state, its
+  total still summed from its checks and its policy still
+  coming from the endpoint's config), so the
+  dashboard/static-page text helpers render a remote source's
+  cells exactly as a local endpoint's — `db`,
+  `Sat 02:00–04:00` — a re-served row keeps the total, retry
+  setting, dependency and windows it was scraped with, and
+  the `healthcheck_retries_total` /
+  `healthcheck_retry_on_failure` / `healthcheck_depends_on` /
+  `healthcheck_maintenance_windows` gauges carry the reported
+  policy too. A caller naming its own dependency, windows or
+  retry setting wins field by field over the reported one.
+  Honest limits: a malformed field (a negative or non-integer
+  total, a non-boolean retry setting, a dependency that is
+  not another endpoint in the snapshot or that cycles back, a
+  window list config load would reject), a total beside a
+  never-checked status, or a total smaller than the retries
+  the most recent check alone spent makes the whole reported
+  state unreadable and the cells stay `-`, like the check
+  fields — unknown total is `null`, never an invented 0, and
+  its gauge is omitted, while the retry setting falls back to
+  its default on, like the alert threshold; explicit null /
+  empty values are a reported state (no dependency, no
+  windows); and retries already spent beside retries now off,
+  or a SKIPPED / MAINTENANCE round beside no dependency /
+  windows after a reload, are not contradictions, exactly as
+  a local row reports them. Next: the remaining reported
+  fields a remote snapshot does not read back (`type`, then
+  the downtime / incident aggregates) beside their columns.
 
 - **0.173.0** — remote read-back of the check fields: the
   follow-up 0.172.0 promised, the last fields a remote

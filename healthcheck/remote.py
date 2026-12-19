@@ -19,10 +19,13 @@ breach, shortfall and when the breach alert fired, and its
 current outage with the fail streak, alert threshold, re-page
 cooldown and when it last paged, the HTTP request it is
 checked with (method, extra header names, expected status),
-and how it is checked and last answered (its own check
+how it is checked and last answered (its own check
 interval, latency budget, retries spent on the most recent
-check, and the actual HTTP status that check returned),
-but no per-check records. So
+check, and the actual HTTP status that check returned), and
+the policy around those checks (retries spent across its
+recorded history, whether a failed check is retried, the
+endpoint it depends on, and its maintenance windows), but
+no per-check records. So
 there is no latency sparkline and no incident list for a remote
 source — the page shows "-" for the sparkline and "No incidents
 recorded." rather than inventing either from one sample. A remote
@@ -45,6 +48,7 @@ import urllib.error
 import urllib.request
 
 from .checker import normalize_http_method
+from .maintenance import parse_maintenance_window
 from .store import History
 
 log = logging.getLogger("healthcheck")
@@ -125,6 +129,13 @@ class ApiStatusHistory(History):
         # stays None and retries stays None — unknown, never an
         # invented 0.
         reported = self.check_state(name) or {}
+        # The dependency the snapshot reported, when it reports
+        # one readably: the synthesised entry carries it like a
+        # recorded skip does, so a SKIPPED remote endpoint names
+        # what it is waiting on. An older or malformed snapshot
+        # names none.
+        policy = self.check_policy_state(name) or {}
+        depends_on = policy.get("depends_on")
         entry = {
             "ok": status == "UP",
             "latency_ms": round(ep["latency_ms"], 1)
@@ -134,15 +145,15 @@ class ApiStatusHistory(History):
             "error": None,
             "checked_at": checked_at,
             "skipped": status == "SKIPPED",
-            "depends_on": ep.get("depends_on"),
+            "depends_on": depends_on,
             "unconfirmed": False,
             "maintenance": status == "MAINTENANCE",
         }
-        if status == "SKIPPED" and ep.get("depends_on"):
+        if status == "SKIPPED" and depends_on:
             # The snapshot does not say why the dependency is not
             # up; name it, so the page shows the reason like a
             # local skip does.
-            entry["error"] = (f"dependency {ep['depends_on']!r} is "
+            entry["error"] = (f"dependency {depends_on!r} is "
                               f"not up")
         return entry
 
@@ -733,6 +744,126 @@ class ApiStatusHistory(History):
             "retries": retries,
             "status_code": status_code,
         }
+
+    def check_policy_state(self, name):
+        """The snapshot's reported retry/dependency policy, or None.
+
+        Reads `retries_total`, `retry_on_failure`, `depends_on`
+        and `maintenance_windows` back out of the snapshot —
+        the same fields the remote instance's `GET /api/status`
+        judged its own Depends on / Maintenance columns and
+        its retries-total / retry / dependency / window-count
+        gauges from, so a remote source's columns render like a
+        local endpoint's (`db`, `Sat 02:00–04:00`) instead of
+        "-" for want of endpoint config, and a re-served row
+        keeps the total and the effective retry setting it was
+        scraped with instead of an invented 0 / on. The state
+        carries those four fields under their snapshot names;
+        the windows are copies in the snapshot's own
+        {start, end, days} shape, and the synthesised current
+        entry carries the reported dependency too, like a
+        recorded skip.
+
+        An older snapshot that does not carry the four fields
+        at all returns None — unknown, not "no retries spent,
+        retries on, no dependency, no windows" — and so does a
+        malformed or self-contradictory one (a negative or
+        non-integer total, a non-boolean retry setting, a
+        dependency that is not another endpoint in the
+        snapshot or that cycles back, a window list config
+        load would reject, a total beside a never-checked
+        status, or a total smaller than the retries the most
+        recent check alone spent): no state is invented, and
+        the columns stay "-". Explicit null / empty values are
+        a reported state, though: the remote endpoint has no
+        dependency and declares no windows, so the state
+        carries them and the columns show "-" for that reason
+        instead. A retry setting of off beside retries already
+        spent is not a contradiction — the setting can be
+        turned off after those checks ran, exactly as a local
+        history still sums them — and neither is a SKIPPED
+        status beside no dependency or a MAINTENANCE one beside
+        no windows, since a reload can drop the config while
+        the recorded round still stands.
+        """
+        ep = self._snapshot.get(name)
+        if ep is None or not all(
+                key in ep for key in ("retries_total",
+                                      "retry_on_failure",
+                                      "depends_on",
+                                      "maintenance_windows")):
+            return None
+        total = ep["retries_total"]
+        if isinstance(total, bool) or not isinstance(total, int) \
+                or total < 0:
+            return None
+        retry_on_failure = ep["retry_on_failure"]
+        if not isinstance(retry_on_failure, bool):
+            return None
+        depends_on = ep["depends_on"]
+        if depends_on is not None and (
+                not isinstance(depends_on, str)
+                or depends_on == name
+                or depends_on not in self._snapshot):
+            return None
+        # The dependency chain must not cycle back — config
+        # load rejects a cycle outright, since every endpoint
+        # in it would wait on another forever. Only readable
+        # links are followed; a malformed link further up the
+        # chain fails that endpoint's own state, not this one.
+        seen = {name}
+        dep = depends_on
+        while dep is not None:
+            if dep in seen:
+                return None
+            seen.add(dep)
+            nxt = self._snapshot[dep].get("depends_on")
+            dep = nxt if isinstance(nxt, str) \
+                and nxt in self._snapshot else None
+        windows = ep["maintenance_windows"]
+        if not isinstance(windows, list):
+            return None
+        copied = []
+        for spec in windows:
+            try:
+                parse_maintenance_window(spec, name)
+            except ValueError:
+                return None
+            days = spec.get("days")
+            copied.append({
+                "start": spec["start"], "end": spec["end"],
+                "days": list(days) if isinstance(days, list)
+                        else days})
+        # The total sums the recorded history, so a
+        # never-checked endpoint (no recorded round at all)
+        # spent none, and the total can never be smaller than
+        # the retries the most recent check alone spent, when
+        # the snapshot reports that figure readably.
+        if ep["status"] == "UNKNOWN" and total != 0:
+            return None
+        retries = ep.get("retries")
+        if isinstance(retries, int) \
+                and not isinstance(retries, bool) \
+                and retries in (0, 1) and total < retries:
+            return None
+        return {
+            "retries_total": total,
+            "retry_on_failure": retry_on_failure,
+            "depends_on": depends_on,
+            "maintenance_windows": copied,
+        }
+
+    def retries_total(self, name):
+        """The snapshot's reported retries total, or None.
+
+        From the same reported state `check_policy_state`
+        reads back, so a malformed or self-contradictory
+        snapshot reports no total at all rather than an
+        invented 0 — unknown is not a clean history, exactly
+        as unknown retries on the most recent check is None.
+        """
+        state = self.check_policy_state(name)
+        return None if state is None else state["retries_total"]
 
     def cert_expiry(self, name):
         """The snapshot's reported certificate expiry, or None.

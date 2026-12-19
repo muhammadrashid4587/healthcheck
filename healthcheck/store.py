@@ -271,6 +271,9 @@ class History:
         A retry is the second attempt after a first failure; entries
         written before retries existed carry no "retries" key and
         count as 0. Returns 0 when the endpoint was never checked.
+        A snapshot-backed history overrides it to answer the total
+        its snapshot reported — or None when the snapshot does not
+        report one readably, since unknown is never an invented 0.
         """
         return sum(c.get("retries", 0)
                    for c in self._checks.get(name, []))
@@ -554,6 +557,21 @@ class History:
         read the reported interval / budget / retries / actual
         status code back, since it has neither endpoint config
         nor per-check records to judge from.
+        """
+        return None
+
+    def check_policy_state(self, name):
+        """The retry/dependency policy a snapshot reported, or None.
+
+        A recorded history has no reported state: the retries
+        total is summed live from its checks (`retries_total`)
+        and the retry setting, dependency and maintenance
+        windows come from the endpoint's config, so this returns
+        None. A snapshot-backed history (a remote instance's
+        `GET /api/status`) overrides it to read the reported
+        retries total / retry setting / dependency / maintenance
+        windows back, since it has neither endpoint config nor
+        per-check records to judge from.
         """
         return None
 

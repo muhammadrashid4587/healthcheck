@@ -180,21 +180,30 @@ def endpoint_type(ep):
     return kind if kind in ("http", "tcp") else None
 
 
-def endpoint_maintenance_window_count(ep):
+def endpoint_maintenance_window_count(ep, history=None):
     """How many maintenance windows the endpoint declares, or None.
 
     The length of the same ``maintenance_windows`` list
     ``GET /api/status`` reports (0 when none are declared, exactly
-    as the API reports ``[]`` there). A value that is not a list —
-    which config load rejects — reads as None, so neither a count
-    nor any window detail is invented from a malformed config.
-    Only the count is ever exposed by the gauge: never the days
-    or times, which say when an endpoint is left unchecked.
+    as the API reports ``[]`` there). When the endpoint declares
+    none, the windows a snapshot-backed `history` read back count
+    instead, so a remote source's gauge carries the count it was
+    scraped with. A value that is not a list — which config load
+    rejects — reads as None, so neither a count nor any window
+    detail is invented from a malformed config. Only the count is
+    ever exposed by the gauge: never the days or times, which say
+    when an endpoint is left unchecked.
     """
     windows = ep.get("maintenance_windows")
-    if windows is None:
-        return 0
-    return len(windows) if isinstance(windows, list) else None
+    if windows is not None and not isinstance(windows, list):
+        return None
+    if windows:
+        return len(windows)
+    if history is not None:
+        reported = history.check_policy_state(ep["name"]) or {}
+        if reported.get("maintenance_windows"):
+            return len(reported["maintenance_windows"])
+    return 0
 
 
 def endpoint_has_own_webhook(ep):
@@ -873,26 +882,40 @@ def endpoint_downtime_text(history, name, now=None):
     return format_duration(seconds) if seconds > 0 else "-"
 
 
-def endpoint_depends_on_text(ep):
+def endpoint_depends_on_text(ep, history=None):
     """The endpoint this one depends on, or "-".
 
     The name from `depends_on` — the endpoint that must be UP for
     this one to be checked at all — "-" when it has no dependency.
-    Shared by the dashboard and the static status page, so the two
-    can never disagree.
+    When the endpoint names none, the dependency a snapshot-backed
+    `history` read back counts instead, so a remote source's
+    column renders like a local endpoint's. Shared by the
+    dashboard and the static status page, so the two can never
+    disagree.
     """
-    return ep.get("depends_on") or "-"
+    depends_on = ep.get("depends_on")
+    if not depends_on and history is not None:
+        reported = history.check_policy_state(ep["name"]) or {}
+        depends_on = reported.get("depends_on")
+    return depends_on or "-"
 
 
-def endpoint_maintenance_text(ep):
+def endpoint_maintenance_text(ep, history=None):
     """The endpoint's maintenance windows, or "-".
 
     The same `summarize_windows` the dashboard reads — "Sat
     02:00–04:00", several windows joined with "; " — "-" when the
-    endpoint declares none. Shared by the dashboard and the static
-    status page, so the two can never disagree.
+    endpoint declares none. When the endpoint declares none, the
+    windows a snapshot-backed `history` read back count instead,
+    so a remote source's column renders like a local endpoint's.
+    Shared by the dashboard and the static status page, so the
+    two can never disagree.
     """
-    return summarize_windows(ep.get("maintenance_windows"))
+    windows = ep.get("maintenance_windows")
+    if not windows and history is not None:
+        reported = history.check_policy_state(ep["name"]) or {}
+        windows = reported.get("maintenance_windows")
+    return summarize_windows(windows)
 
 
 def status_snapshot(history, endpoints, now=None,
@@ -911,7 +934,11 @@ def status_snapshot(history, endpoints, now=None,
     MAINTENANCE / UNKNOWN — same rules as the dashboard, including
     unconfirmed failures below the flap threshold still showing UP),
     "depends_on" (name or None), "maintenance_windows" (list of
-    {"start", "end", "days"} dicts, or []), "expect_status" (the
+    {"start", "end", "days"} dicts, or []; a snapshot-backed
+    history falls back to the dependency / windows / retries
+    total / effective retry setting it read back where the caller
+    names none of its own, so a re-served row keeps the policy it
+    was scraped with), "expect_status" (the
     exact HTTP status the endpoint must return, or None when it
     accepts any 2xx/3xx), "status_code" (the most recent actual
     HTTP status, or None when the endpoint never returned one),
@@ -1005,7 +1032,9 @@ def status_snapshot(history, endpoints, now=None,
     failure recovered on the retry — or None when never checked
     or, for a snapshot-backed history, unreported)
     and "retries_total" (retries spent across the recorded history,
-    so a flapping endpoint's blips stay visible),
+    so a flapping endpoint's blips stay visible; None for a
+    snapshot-backed history whose snapshot does not report a total
+    readably — unknown, never an invented 0),
     "retry_on_failure" (whether a failed check is retried once
     before it counts — the endpoint's effective setting, resolved
     from its own `retry_on_failure` over the config's global one
@@ -1123,6 +1152,30 @@ def status_snapshot(history, endpoints, now=None,
              "days": w.get("days")}
             for w in (ep.get("maintenance_windows") or [])
         ]
+        # The retry/dependency policy a snapshot-backed history
+        # read back: a caller naming its own dependency, windows
+        # or retry setting wins over the reported one, so a
+        # re-served row keeps what it was scraped with only where
+        # the caller sets none. The retries total itself comes
+        # from `history.retries_total`, which a snapshot-backed
+        # history answers from the same reported state.
+        reported_policy = history.check_policy_state(name) or {}
+        depends_on = ep.get("depends_on")
+        if not depends_on:
+            depends_on = reported_policy.get("depends_on")
+        if not windows and reported_policy.get(
+                "maintenance_windows"):
+            windows = [
+                {"start": w["start"], "end": w["end"],
+                 "days": list(w["days"])
+                 if isinstance(w.get("days"), list)
+                 else w.get("days")}
+                for w in reported_policy["maintenance_windows"]
+            ]
+        retry_on_failure = ep.get("retry_on_failure")
+        if retry_on_failure is None:
+            retry_on_failure = reported_policy.get(
+                "retry_on_failure", True)
         row = report.get(name, {})
         # The SLA fields a snapshot-backed history read back:
         # usable only for the snapshot's own month and while
@@ -1275,7 +1328,7 @@ def status_snapshot(history, endpoints, now=None,
         out.append({
             "name": name,
             "status": status,
-            "depends_on": ep.get("depends_on"),
+            "depends_on": depends_on,
             "maintenance_windows": windows,
             "expect_status": expect_status,
             "type": endpoint_type(ep),
@@ -1325,7 +1378,7 @@ def status_snapshot(history, endpoints, now=None,
             "check_interval_s": check_interval_s,
             "retries": retries,
             "retries_total": history.retries_total(name),
-            "retry_on_failure": ep.get("retry_on_failure", True),
+            "retry_on_failure": retry_on_failure,
             "last_checked_at": last,
             "sla_target": sla_target,
             "sla_breach": breached,
@@ -2841,8 +2894,12 @@ def render_metrics(history, endpoints, now=None,
       flakiness before it confirms down. Always present, even
       at 0, like ``healthcheck_checks_total`` beside it: a
       never-checked endpoint is 0, so the series is safe to
-      alert on. The bounded history can truncate a very long
-      past, so it counts the retries still recorded.
+      alert on (a snapshot-backed history carries the total it
+      read back, and omits the series when its snapshot does
+      not report one readably — unknown is never an invented
+      0, exactly as the API reports ``null`` there). The
+      bounded history can truncate a very long past, so it
+      counts the retries still recorded.
     - ``healthcheck_last_checked_timestamp_seconds`` (gauge):
       epoch seconds when the endpoint's most recent recorded
       round ran, from the same history entry ``GET /api/status``
@@ -2883,10 +2940,12 @@ def render_metrics(history, endpoints, now=None,
       ``retry_on_failure`` (its own setting over the config's
       global one over the default on, with
       ``--no-retry-on-failure`` winning, resolved onto the
-      endpoint at startup and on reload), from the same config
-      value ``GET /api/status`` reads as ``retry_on_failure``,
-      so the gauge and the API can never disagree. Always
-      present, even with no checks recorded: it is config, not
+      endpoint at startup and on reload; a snapshot-backed
+      history falls back to the effective setting it read
+      back), from the same config value ``GET /api/status``
+      reads as ``retry_on_failure``, so the gauge and the API
+      can never disagree. Always present, even with no checks
+      recorded: it is config, not
       a reading, like ``healthcheck_alert_threshold``, and there
       is a default to report — so a scrape can tell a clean
       ``healthcheck_retries`` 0 (first attempt passed, retries
@@ -2896,8 +2955,10 @@ def render_metrics(history, endpoints, now=None,
     - ``healthcheck_depends_on`` (info-style gauge): 1 with a
       ``depends_on`` label naming the endpoint that must be UP
       for this one to be checked at all — the same config value
-      ``GET /api/status`` reads as ``depends_on``, so the gauge
-      and the API can never disagree, and a scrape seeing
+      ``GET /api/status`` reads as ``depends_on`` (a
+      snapshot-backed history falls back to the dependency it
+      read back), so the gauge and the API can never disagree,
+      and a scrape seeing
       ``healthcheck_skipped`` 1 can tell which dependency to
       blame (and join against that dependency's own series)
       instead of hardcoding a copy of each endpoint's config.
@@ -2954,9 +3015,10 @@ def render_metrics(history, endpoints, now=None,
     - ``healthcheck_maintenance_windows`` (gauge): how many
       recurring maintenance windows the endpoint declares —
       the length of the same ``maintenance_windows`` list
-      ``GET /api/status`` reports, so the gauge and the API
-      can never disagree, and a scrape can tell an endpoint
-      with a weekly window (where a missing check is planned)
+      ``GET /api/status`` reports (a snapshot-backed history
+      falls back to the windows it read back), so the gauge and
+      the API can never disagree, and a scrape can tell an
+      endpoint with a weekly window (where a missing check is planned)
       from one with none instead of hardcoding a copy of each
       endpoint's config; ``healthcheck_maintenance`` alone
       only says whether the latest round fell in a window.
@@ -3564,9 +3626,14 @@ def render_metrics(history, endpoints, now=None,
                  "spent on the endpoint's recorded checks.")
     lines.append("# TYPE healthcheck_retries_total counter")
     for ep in endpoints:
+        total = history.retries_total(ep["name"])
+        if total is None:
+            # A snapshot that does not report a total readably:
+            # unknown is omitted, not 0.
+            continue
         name = _prom_label(ep["name"])
         lines.append(f'healthcheck_retries_total{{name="{name}"}} '
-                     f"{history.retries_total(ep['name'])}")
+                     f"{total}")
     lines.append("# HELP healthcheck_last_checked_timestamp_seconds "
                  "Epoch seconds when the most recent recorded "
                  "check round ran.")
@@ -3601,16 +3668,23 @@ def render_metrics(history, endpoints, now=None,
                  "(0).")
     lines.append("# TYPE healthcheck_retry_on_failure gauge")
     for ep in endpoints:
+        retry_on_failure = ep.get("retry_on_failure")
+        if retry_on_failure is None:
+            reported = history.check_policy_state(ep["name"]) or {}
+            retry_on_failure = reported.get("retry_on_failure", True)
         lines.append(
             f'healthcheck_retry_on_failure'
             f'{{name="{_prom_label(ep["name"])}"}} '
-            f"{1 if ep.get('retry_on_failure', True) else 0}")
+            f"{1 if retry_on_failure else 0}")
     lines.append("# HELP healthcheck_depends_on The endpoint "
                  "this one depends on, named in the depends_on "
                  "label (1 when a dependency is configured).")
     lines.append("# TYPE healthcheck_depends_on gauge")
     for ep in endpoints:
         depends_on = ep.get("depends_on")
+        if not depends_on:
+            reported = history.check_policy_state(ep["name"]) or {}
+            depends_on = reported.get("depends_on")
         if not depends_on:
             continue
         lines.append(
@@ -3662,7 +3736,8 @@ def render_metrics(history, endpoints, now=None,
                  "times).")
     lines.append("# TYPE healthcheck_maintenance_windows gauge")
     for ep in endpoints:
-        count = endpoint_maintenance_window_count(ep)
+        count = endpoint_maintenance_window_count(
+            ep, history=history)
         if count is None:
             continue
         lines.append(
@@ -3878,8 +3953,8 @@ def render_dashboard(history, endpoints, now=None,
         # name from `depends_on` ("-" when it has none); the
         # windows are the endpoint's declared maintenance windows
         # ("-" when it declares none).
-        depends_on = endpoint_depends_on_text(ep)
-        windows = endpoint_maintenance_text(ep)
+        depends_on = endpoint_depends_on_text(ep, history=history)
+        windows = endpoint_maintenance_text(ep, history=history)
         if cur is None:
             status, latency, last = "UNKNOWN", "-", "-"
         elif cur.get("maintenance", False):
