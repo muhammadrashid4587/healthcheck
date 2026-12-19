@@ -98,9 +98,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   The payload names the window it covers
   (`window_hours`) — each row names its own window too — so a
   script can tell a 1-hour p95 from a 24-hour one. Shown as
-  `ALERT 812.3 > 400 ms` in the
+  `ALERT 812.3 > 400 ms (3 checks)` in the
   dashboard's Latency p95 alert column (with the time the alert
-  fired appended), as `latency_p95_alert: true` in `GET
+  fired appended, before the sample-size count — how many
+  latency readings the figure is based on, `(0 checks)` when
+  none ran; the static status page's column shows the same), as `latency_p95_alert: true` in `GET
   /api/status`, and as a `healthcheck_latency_p95_alert` gauge
   (1 when breaching, 0 when inside) in `GET /metrics`. Set in
   the config file or with
@@ -120,9 +122,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   as the p95, so the two alert columns can never disagree about
   the window — and the two thresholds are independent, so a tail
   breach can alert while the p95 stays quiet, or the other way
-  round. Shown as `ALERT 2012.3 > 1500 ms` in the dashboard's
-  Latency p99 alert column (with the time the alert fired
-  appended), as `latency_p99_alert: true` in `GET /api/status`,
+  round. Shown as `ALERT 2012.3 > 1500 ms (3 checks)` in the
+  dashboard's Latency p99 alert column (with the time the alert
+  fired appended, before the sample-size count; the static
+  status page's column shows the same), as `latency_p99_alert: true` in `GET /api/status`,
   as a `healthcheck_latency_p99_alert` gauge (1 when breaching,
   0 when inside) in `GET /metrics`, as its own section in the
   digest, and as a column on the static status page.
@@ -3412,8 +3415,40 @@ make test   # python3 -m unittest discover -s tests -v
   and both gauges carry, present threshold or not and 0 when
   none ran in the window — so a terminal reader can weight
   the percentile figure too — done in 0.162.0.
+- [x] Sample-size count in the dashboard / static-page Latency
+  p95/p99 alert columns: each cell ends in `(N checks)` — the
+  alert state's own `checks`, through the same note the text
+  reports use, `(0 checks)` on a no-data cell and a bare `-`
+  when no threshold means no figure is shown — so a browser
+  reader can weight the figure too, the last surface showing
+  a percentile without its sample size — done in 0.163.0.
 
 ## Changelog
+
+- **0.163.0** — sample-size count in the dashboard / static-page
+  Latency p95/p99 alert columns: the count 0.162.0 promised,
+  closing the last reader-facing gap. The snapshot rows, JSON,
+  CSV, digest, both gauges, and the plain-text report rows
+  carried how many latency readings the windowed percentile is
+  based on, but the two HTML alert columns showed just the
+  figure, so a browser reader could not weight a p95 from
+  three checks against one from three thousand. Each cell now
+  ends in `(N checks)` (`(1 check)` singular) — the alert
+  state's own `checks`, appended by the shared alert-text
+  helpers behind a `sample_size` flag only the dashboard and
+  static page set, through the same note the text reports
+  use, so no surface can disagree, which the tests pin
+  against the alert state directly. A no-data cell reads
+  `400 ms (no data) (0 checks)` — a count of 0 is itself the
+  reading — an alerted time still precedes the count, and a
+  no-threshold endpoint stays a bare `-`, as no figure is
+  shown to weight. The snapshot `text` is unchanged, so the
+  text report's own note is never printed twice. Honest
+  limits: the Latency p50 / p95 / p99 percentiles column
+  still shows its figures without a count, so a no-threshold
+  endpoint's percentiles cannot be weighted from the page
+  yet. Next: the sample-size count in that percentiles
+  column.
 
 - **0.162.0** — sample-size count in the latency-p95/p99 text
   reports: the count 0.161.0 promised, closing the last

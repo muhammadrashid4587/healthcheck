@@ -330,8 +330,8 @@ class SurfaceTests(unittest.TestCase):
                       "latency_p99_threshold_ms": 1500}]
         page = render_status_page(hist, endpoints, now=NOW)
         self.assertIn("<th>Latency p99 alert</th>", page)
-        self.assertIn("<td>ALERT 2000.0 &gt; 1500 ms</td>", page)
-        self.assertIn("<td>p95 800.0 / 900 ms</td>", page)
+        self.assertIn("<td>ALERT 2000.0 &gt; 1500 ms (100 checks)</td>", page)
+        self.assertIn("<td>p95 800.0 / 900 ms (100 checks)</td>", page)
 
     def test_metrics_gauge(self):
         hist = _tail_history()

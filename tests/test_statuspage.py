@@ -504,9 +504,9 @@ class RenderTests(unittest.TestCase):
             "<th>Latency p95 alert</th><th>Latency p99 alert</th>"
             "<th>Latency history</th>",
             page)
-        self.assertIn("<td>ALERT 30.0 &gt; 25 ms</td>", page)
-        self.assertIn("<td>p95 30.0 / 400 ms</td>", page)
-        self.assertIn("<td>400 ms (no data)</td>", page)
+        self.assertIn("<td>ALERT 30.0 &gt; 25 ms (3 checks)</td>", page)
+        self.assertIn("<td>p95 30.0 / 400 ms (3 checks)</td>", page)
+        self.assertIn("<td>400 ms (no data) (0 checks)</td>", page)
         self.assertNotIn("alerted", page)
 
     def test_last_error_column(self):

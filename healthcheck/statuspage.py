@@ -283,27 +283,30 @@ def _render_source(history, endpoints, generated, label=None,
         # the sparkline, in the same order as the dashboard — from
         # the same `endpoint_latency_p95_alert_text` the dashboard
         # reads, so the two pages can never disagree. "ALERT 812.3
-        # > 400 ms" when the windowed p95 crosses the endpoint's
-        # `latency_p95_threshold_ms`, "p95 210.0 / 400 ms" when it
-        # is inside it, "400 ms (no data)" when it has a threshold
-        # but no recorded latencies in the window, "-" when it has
-        # no threshold. A static snapshot carries no alert records,
+        # > 400 ms (3 checks)" when the windowed p95 crosses the
+        # endpoint's `latency_p95_threshold_ms`, "p95 210.0 / 400
+        # ms (3 checks)" when it is inside it, "400 ms (no data)
+        # (0 checks)" when it has a threshold but no recorded
+        # latencies in the window, "-" when it has no threshold —
+        # the count is the readings behind the figure, as on the
+        # dashboard. A static snapshot carries no alert records,
         # so no "alerted" time is appended, unlike the live
         # dashboard. An extra source's endpoints carry no config,
         # so they show "-"; a file source's recorded latencies
         # still cannot supply a threshold, so they show "-" too.
         p95_alert_text = endpoint_latency_p95_alert_text(
             history, ep, now=generated,
-            window_hours=p95_window)
+            window_hours=p95_window, sample_size=True)
         # Latency p99 alert, right after the p95 alert and before
         # the sparkline, in the same order as the dashboard — from
         # the same `endpoint_latency_p99_alert_text` the dashboard
         # reads, so the two pages can never disagree. "ALERT
-        # 2012.3 > 1500 ms" when the windowed p99 crosses the
-        # endpoint's `latency_p99_threshold_ms`, "p99 210.0 /
-        # 1500 ms" when it is inside it, "1500 ms (no data)" when
-        # it has a threshold but no recorded latencies in the
-        # window, "-" when it has no threshold. The p99 is judged
+        # 2012.3 > 1500 ms (3 checks)" when the windowed p99
+        # crosses the endpoint's `latency_p99_threshold_ms`,
+        # "p99 210.0 / 1500 ms (3 checks)" when it is inside it,
+        # "1500 ms (no data) (0 checks)" when it has a threshold
+        # but no recorded latencies in the window, "-" when it
+        # has no threshold. The p99 is judged
         # over the same window as the p95, so the two columns can
         # never disagree about the window. A static snapshot
         # carries no alert records, so no "alerted" time is
@@ -313,7 +316,7 @@ def _render_source(history, endpoints, generated, label=None,
         # threshold, so they show "-" too.
         p99_alert_text = endpoint_latency_p99_alert_text(
             history, ep, now=generated,
-            window_hours=p95_window)
+            window_hours=p95_window, sample_size=True)
         # Latency budget / Check every / Retries, right after
         # Latency and before the percentiles, in the same order
         # as the dashboard — from the same helpers the dashboard

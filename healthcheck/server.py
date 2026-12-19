@@ -398,7 +398,8 @@ def endpoint_latency_p95_alert(history, ep, now=None, window_hours=24):
 
 def endpoint_latency_p95_alert_text(history, ep, now=None,
                                     latency_p95_alerts=None,
-                                    window_hours=24):
+                                    window_hours=24,
+                                    sample_size=False):
     """The endpoint's p95 latency alert, or "-".
 
     "ALERT 812.3 > 500 ms" when the windowed p95 over the last
@@ -413,7 +414,16 @@ def endpoint_latency_p95_alert_text(history, ep, now=None,
     the alert is currently firing, the time its breach alert
     fired is appended ("ALERT 812.3 > 500 ms alerted 12:30"); a
     static snapshot carries no alert records, so it shows just
-    the alert.
+    the alert. With `sample_size` (the dashboard and static-page
+    columns), the count of latency readings behind the figure is
+    appended last ("ALERT 812.3 > 500 ms alerted 12:30 (3
+    checks)", "500 ms (no data) (0 checks)") — the state's own
+    `checks`, through the same `_checks_note` the text reports
+    use, so a browser reader can weight the figure like a
+    terminal one; "-" stays bare, as no figure is shown. The
+    snapshot rows leave it off: their `checks` field and the
+    text report's own note already carry the count, so adding
+    it here would print it twice.
     """
     state = endpoint_latency_p95_alert(history, ep, now=now,
                                        window_hours=window_hours)
@@ -422,16 +432,19 @@ def endpoint_latency_p95_alert_text(history, ep, now=None,
         return "-"
     p95 = state["p95_ms"]
     if p95 is None:
-        return f"{threshold:g} ms (no data)"
-    if state["alert"]:
+        text = f"{threshold:g} ms (no data)"
+    elif state["alert"]:
         text = f"ALERT {p95:.1f} > {threshold:g} ms"
         alert = (latency_p95_alerts or {}).get(ep["name"]) or {}
         alerted = alert.get("alerted_at")
         if alerted is not None:
             text += (" alerted " + time.strftime(
                 "%H:%M", time.localtime(alerted)))
-        return text
-    return f"p95 {p95:.1f} / {threshold:g} ms"
+    else:
+        text = f"p95 {p95:.1f} / {threshold:g} ms"
+    if sample_size:
+        text += _checks_note(state)
+    return text
 
 
 def endpoint_latency_p99_alert(history, ep, now=None, window_hours=24):
@@ -470,7 +483,8 @@ def endpoint_latency_p99_alert(history, ep, now=None, window_hours=24):
 
 def endpoint_latency_p99_alert_text(history, ep, now=None,
                                     latency_p99_alerts=None,
-                                    window_hours=24):
+                                    window_hours=24,
+                                    sample_size=False):
     """The endpoint's p99 latency alert, or "-".
 
     "ALERT 2012.3 > 1500 ms" when the windowed p99 over the last
@@ -485,7 +499,12 @@ def endpoint_latency_p99_alert_text(history, ep, now=None,
     the alert is currently firing, the time its breach alert
     fired is appended ("ALERT 2012.3 > 1500 ms alerted 12:30"); a
     static snapshot carries no alert records, so it shows just
-    the alert.
+    the alert. With `sample_size` (the dashboard and static-page
+    columns), the count of latency readings behind the figure is
+    appended last, exactly as the p95 column does — the state's
+    own `checks`, through the same `_checks_note` the text
+    reports use; "-" stays bare, and the snapshot rows leave it
+    off so the count is never printed twice.
     """
     state = endpoint_latency_p99_alert(history, ep, now=now,
                                        window_hours=window_hours)
@@ -494,16 +513,19 @@ def endpoint_latency_p99_alert_text(history, ep, now=None,
         return "-"
     p99 = state["p99_ms"]
     if p99 is None:
-        return f"{threshold:g} ms (no data)"
-    if state["alert"]:
+        text = f"{threshold:g} ms (no data)"
+    elif state["alert"]:
         text = f"ALERT {p99:.1f} > {threshold:g} ms"
         alert = (latency_p99_alerts or {}).get(ep["name"]) or {}
         alerted = alert.get("alerted_at")
         if alerted is not None:
             text += (" alerted " + time.strftime(
                 "%H:%M", time.localtime(alerted)))
-        return text
-    return f"p99 {p99:.1f} / {threshold:g} ms"
+    else:
+        text = f"p99 {p99:.1f} / {threshold:g} ms"
+    if sample_size:
+        text += _checks_note(state)
+    return text
 
 
 def endpoint_latency_budget_text(ep):
@@ -1610,15 +1632,15 @@ def latency_p99_summary(snapshot):
 
 
 def _checks_note(row):
-    """Sample-size note for a latency text-report row: how many
-    latency readings the row's percentile is based on, as
-    " (3 checks)" / " (1 check)" / " (0 checks)" — the snapshot
-    row's own `checks`, the same count the CSV, JSON, digest,
-    and gauges carry, so the text can never disagree with them.
-    Present threshold or not, and 0 rather than omitted when no
-    check ran in the window: a count of 0 is itself the
-    reading. Rows built by hand without `checks` read as 0,
-    like the CSV export."""
+    """Sample-size note for a latency figure: how many latency
+    readings the percentile is based on, as " (3 checks)" /
+    " (1 check)" / " (0 checks)" — the row's or state's own
+    `checks`, the same count the CSV, JSON, digest, and gauges
+    carry, so no surface can disagree with them. Shared by the
+    text-report rows and the dashboard / static-page alert
+    columns. 0 rather than omitted when no check ran in the
+    window: a count of 0 is itself the reading. Rows built by
+    hand without `checks` read as 0, like the CSV export."""
     checks = row.get("checks", 0)
     return f" ({checks} check{'s' if checks != 1 else ''})"
 
@@ -3423,16 +3445,19 @@ def render_dashboard(history, endpoints, now=None,
     disagree with them. The Latency p95 alert column right after
     the p50 / p95 / p99 column is the endpoint's p95 latency-alert
     state ("ALERT
-    812.3 > 500 ms" when the windowed p95 crosses its
-    `latency_p95_threshold_ms`, "p95 210.0 / 500 ms" when it is
-    inside it, "-" when it has no threshold), from the same
+    812.3 > 500 ms (3 checks)" when the windowed p95 crosses its
+    `latency_p95_threshold_ms`, "p95 210.0 / 500 ms (3 checks)"
+    when it is inside it, "500 ms (no data) (0 checks)", "-"
+    when it has no threshold — the count is the readings behind
+    the figure, as in the text reports), from the same
     `endpoint_latency_p95_alert_text` the API's
     `latency_p95_alert` field reads, so the two can never
     disagree. The Latency p99 alert column right after it is the
-    endpoint's p99 latency-alert state ("ALERT 2012.3 > 1500 ms"
-    when the windowed p99 crosses its `latency_p99_threshold_ms`,
-    "p99 210.0 / 1500 ms" when it is inside it, "-" when it has
-    no threshold), from the same `endpoint_latency_p99_alert_text`
+    endpoint's p99 latency-alert state ("ALERT 2012.3 > 1500 ms
+    (3 checks)" when the windowed p99 crosses its
+    `latency_p99_threshold_ms`, "p99 210.0 / 1500 ms (3 checks)"
+    when it is inside it, "-" when it has no threshold), from
+    the same `endpoint_latency_p99_alert_text`
     the API's `latency_p99_alert` field reads, over the same
     window as the p95 — so the two alert columns can never
     disagree about the window.
@@ -3483,11 +3508,11 @@ def render_dashboard(history, endpoints, now=None,
         p95_alert_text = endpoint_latency_p95_alert_text(
             history, ep, now=now, latency_p95_alerts=latency_p95_alerts,
             window_hours=endpoint_p95_window_hours(
-                ep, latency_p95_window_hours))
+                ep, latency_p95_window_hours), sample_size=True)
         p99_alert_text = endpoint_latency_p99_alert_text(
             history, ep, now=now, latency_p99_alerts=latency_p99_alerts,
             window_hours=endpoint_p95_window_hours(
-                ep, latency_p95_window_hours))
+                ep, latency_p95_window_hours), sample_size=True)
         budget_text = endpoint_latency_budget_text(ep)
         interval_text = endpoint_check_interval_text(ep)
         retries_text = endpoint_retries_text(cur)
