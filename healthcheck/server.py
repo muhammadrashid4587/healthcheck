@@ -880,9 +880,11 @@ def endpoint_downtime_text(history, name, now=None):
     accrues to `now` — formatted with `format_duration` ("1h 23m",
     "45s"); "-" when the endpoint recorded no downtime in the
     window (never down, or never checked). A remote source's
-    snapshot carries no per-check records, so it always shows
-    "-"; a file source shows its recorded downtime, like a local
-    one. Lives in server.py with the other `endpoint_*_text`
+    cell renders from the downtime its snapshot reports, like a
+    local endpoint's ("-" for an older snapshot that carries no
+    downtime / incident aggregates, or a malformed one); a file
+    source shows its recorded downtime, like a local one.
+    Lives in server.py with the other `endpoint_*_text`
     helpers the dashboard reads, so the static status page and
     the API can never disagree about the figure.
     """
@@ -959,7 +961,10 @@ def status_snapshot(history, endpoints, now=None,
     each window, from the same incident grouping the incident
     lists use — an outage that started before the window only
     counts the part inside it, and an ongoing outage accrues to
-    `now`), "latency_ms" (most recent
+    `now`; a snapshot-backed history answers the three windows
+    from the aggregates it read back, as reported at scrape
+    time, so a re-served row keeps the downtime it was scraped
+    with), "latency_ms" (most recent
     recorded latency, or None), "max_latency_ms" (the latency budget
     in ms the endpoint must answer within, or None when it has none
     — a check slower than the budget is DOWN, like any other failed
@@ -1101,7 +1106,10 @@ def status_snapshot(history, endpoints, now=None,
     `History.incident_duration_histogram()` with the same limit
     of 5, so the histogram can never disagree with the incidents
     listed above it — an endpoint with no incidents gets all
-    zeroes, not an omitted field.
+    zeroes, not an omitted field. A snapshot-backed history
+    answers both from the aggregates it read back, durations as
+    reported at scrape time, so a re-served row keeps the
+    incidents and histogram it was scraped with.
     "cert_expires_at" is the epoch second the endpoint's TLS
     certificate expires (the most recent check that could read
     it), or None when the endpoint is not HTTPS, was never
@@ -2493,7 +2501,9 @@ def render_metrics(history, endpoints, now=None,
       / ``downtime_30d_seconds``, so the gauges and the API can
       never disagree — an outage that started before a window
       only counts the part inside it, and an ongoing outage
-      accrues to the request time.
+      accrues to the request time. A snapshot-backed history
+      answers from the downtime aggregates it read back, as
+      reported at scrape time.
     - ``healthcheck_latency_ms`` (summary): nearest-rank p50/p95/p99
       in ms over the endpoint's p95 window (its own
       `latency_p95_window_hours` when it sets one, else the
@@ -2896,7 +2906,10 @@ def render_metrics(history, endpoints, now=None,
       grouping the incident lists use, so the counter and the
       lists can never disagree. Always present, even at 0; the
       bounded history can truncate a very long past, so it counts
-      the incidents still recorded.
+      the incidents still recorded. A snapshot-backed history
+      answers from the incident list it read back — exact below
+      the payload's cap of 5, omitted at the cap, where the
+      total past it is unknown rather than an invented 5.
     - ``healthcheck_retries_total`` (counter): total retries
       spent on the endpoint's recorded checks, from the same
       ``History.retries_total()`` ``GET /api/status`` reads as
@@ -3632,9 +3645,15 @@ def render_metrics(history, endpoints, now=None,
                  "incidents (runs of consecutive confirmed-down checks).")
     lines.append("# TYPE healthcheck_incidents_total counter")
     for ep in endpoints:
+        total = history.incidents_total(ep["name"])
+        if total is None:
+            # A snapshot whose incident list hit the payload's
+            # cap of 5: the total past it is unknown, omitted,
+            # not an invented 5.
+            continue
         name = _prom_label(ep["name"])
         lines.append(f'healthcheck_incidents_total{{name="{name}"}} '
-                     f"{history.incidents_total(ep['name'])}")
+                     f"{total}")
     lines.append("# HELP healthcheck_retries_total Total retries "
                  "spent on the endpoint's recorded checks.")
     lines.append("# TYPE healthcheck_retries_total counter")

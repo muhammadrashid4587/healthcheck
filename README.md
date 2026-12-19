@@ -372,9 +372,11 @@ endpoint, and serves a small status dashboard over `http.server`.
   downtime in the window (never down, or never checked). An
   outage that started before the window only counts the part
   inside it, and an ongoing outage accrues to the page's
-  generated time. A remote source shows `-`, since its snapshot
-  carries no per-check records; a file source shows its recorded
-  downtime, like a local one.
+  generated time. A remote source's cell renders from the
+  downtime its snapshot reports, like a local endpoint's —
+  `40m 0s` (`-` for an older snapshot that carries no
+  downtime / incident aggregates, or a malformed one); a file
+  source shows its recorded downtime, like a local one.
   The Depends on column is the name from `depends_on` (`-` when
   the endpoint has no dependency) and Maintenance is the
   endpoint's declared windows (`Sat 02:00–04:00`, several joined
@@ -403,13 +405,17 @@ endpoint, and serves a small status dashboard over `http.server`.
   snapshot carries (threshold, alert, sample size — `-` when an
   older snapshot carries none); a
   snapshot carries no per-check records, so there is no latency
-  sparkline and no incident list for a remote source; its
+  sparkline for a remote source, while its Downtime column and
+  recent-incidents list (with the duration histogram) render
+  from the downtime / incident aggregates its snapshot
+  reports; its
   Method, Headers, HTTP status, Cert expires, Latency budget,
   Check every, Retries, Down since, Fail streak, Alert at,
-  Cooldown, Latency p95/p99 alert, SLA breach, Depends on and
-  Maintenance columns render from the fields its snapshot
-  reports (a file source still shows its recorded HTTP status
-  and cert expiry, but `-` for Method, Headers, Depends on, and
+  Cooldown, Latency p95/p99 alert, SLA breach, Depends on,
+  Maintenance and Downtime columns render from the fields its
+  snapshot reports (a file source still shows its recorded
+  HTTP status and cert expiry, but `-` for Method, Headers,
+  Depends on, and
   Maintenance, since a history file carries no endpoint
   config), and an
   unreachable instance (or bad JSON) logs a warning and renders
@@ -1457,7 +1463,11 @@ from them),
 `{"start", "end", "checks", "ongoing", "duration_s"}`, grouped the
 same way as the static status page's incident list, so the API and
 the page can never disagree; an ongoing incident has `end` `null`
-and its duration runs to the snapshot time), `duration_histogram`
+and its duration runs to the snapshot time; a row re-served from
+a scraped snapshot keeps the incidents — and the
+`downtime_24h_seconds` / `downtime_7d_seconds` /
+`downtime_30d_seconds` windows beside them — it was scraped
+with, durations as reported at scrape time), `duration_histogram`
 (those same incidents bucketed by duration into the 7 log-spaced
 buckets the `--incidents` text report prints — each `{"label",
 "min_s", "max_s", "count"}`, all 7 buckets present even at 0, so
@@ -1516,7 +1526,8 @@ figures `GET /api/status` reports as `downtime_24h_seconds` /
 `downtime_7d_seconds` / `downtime_30d_seconds`, so the gauges and
 the API can never disagree; always present, even at 0, so a
 Prometheus server can alert when the 30-day downtime passes a
-budget),
+budget; a row re-served from a scraped snapshot carries the
+downtime aggregates it was scraped with),
 `healthcheck_cert_expiry_days` (gauge, whole days until the
 endpoint's TLS certificate expires — negative when expired,
 omitted when no expiry was recorded),
@@ -1554,7 +1565,11 @@ split by `result="success"` / `"failure"`), and
 `healthcheck_incidents_total` (counter, total recorded incidents
 per endpoint — runs of consecutive confirmed-down checks — from
 the same grouping the incident lists use, so the counter and the
-lists can never disagree; always present, even at 0), and
+lists can never disagree; always present, even at 0; a row
+re-served from a scraped snapshot answers from the incident
+list it was scraped with — exact below the payload's cap of 5,
+omitted at the cap, where the total past it is unknown rather
+than an invented 5), and
 `healthcheck_retries_total` (counter, total retries spent on the
 endpoint's recorded checks, from the same
 `History.retries_total()` `GET /api/status` reads as
@@ -3527,6 +3542,24 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Remote read-back of the downtime / incident
+  aggregates: `ApiStatusHistory` reads
+  `downtime_24h_seconds` / `downtime_7d_seconds` /
+  `downtime_30d_seconds` / `recent_incidents` /
+  `duration_histogram` back, so a remote source's Downtime
+  column and recent-incidents list render like a local
+  endpoint's — `40m 0s`, the outages with their histogram —
+  and a re-served `GET /api/status` row and the downtime
+  gauges keep the aggregates they were scraped with; an
+  older snapshot without the fields, or a malformed or
+  self-contradictory one (downtime outside its window or
+  shrinking as the window grows, incidents past the
+  payload's cap of 5 or out of order, a histogram that does
+  not bucket the incidents beside it, a DOWN status with no
+  ongoing incident), stays `-` / no incidents, the figures
+  are as reported at scrape time (an ongoing incident does
+  not accrue past it), and `healthcheck_incidents_total` is
+  exact below the cap and omitted at it — done in 0.176.0.
 - [x] Remote read-back of the endpoint `type`:
   `ApiStatusHistory` reads `type` back, so a re-served
   `GET /api/status` row and the `healthcheck_type` gauge keep
@@ -3649,6 +3682,52 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.176.0** — remote read-back of the downtime / incident
+  aggregates: the follow-up 0.175.0 promised, the last
+  reported fields a remote snapshot carried but did not read
+  back. A remote source's Downtime column still showed `-`
+  and its incident list "No incidents recorded." — its
+  history has no per-check records — though the scraped
+  payload carried `downtime_24h_seconds`,
+  `downtime_7d_seconds`, `downtime_30d_seconds`,
+  `recent_incidents` and `duration_histogram` all along.
+  `ApiStatusHistory` now reads those back into a reported
+  state (`downtime_incident_state`, with
+  `downtime_seconds_window` / `recent_incidents` /
+  `incident_duration_histogram` / `incidents_total`
+  answering from the same state; a locally recorded history
+  has no reported state, its aggregates still judged from
+  its checks), so a remote source's Downtime column and
+  incident list render exactly as a local endpoint's —
+  `40m 0s`, the outages with their duration histogram — a
+  re-served `GET /api/status` row keeps the aggregates it
+  was scraped with, and the `healthcheck_downtime_seconds_*`
+  gauges carry them too. Honest limits: an older snapshot
+  without the fields, or a malformed or self-contradictory
+  one (downtime outside its window or shrinking as the
+  window grows, more incidents than the payload's cap of 5,
+  an incident whose end / ongoing flag / duration disagree,
+  incidents out of order or overlapping, a histogram that
+  does not bucket the incidents beside it, downtime beside
+  no incidents, an ongoing incident beside an UP status,
+  incidents beside a never-checked UNKNOWN, or a DOWN
+  status with no ongoing incident), reports no state and
+  falls back to `-` / no incidents / all-zero histogram,
+  like the fields before it; the figures are as reported at
+  scrape time — an ongoing incident's duration and the
+  downtime windows do not accrue past it, and a window the
+  snapshot does not carry (anything but 24h / 7d / 30d)
+  reports 0, since a snapshot has no per-check records to
+  re-judge either from; the downtime windows sum every
+  recorded incident, not just the recent five, so they may
+  exceed the listed incidents' durations; and
+  `healthcheck_incidents_total` is exact below the cap of 5
+  and omitted at it, where the total past the cap is
+  unknown rather than an invented 5, exactly as an
+  unreported retries total is omitted. Next: the remaining
+  reported fields a remote snapshot does not read back
+  (`last_error`, the latency window) beside their columns.
 
 - **0.175.0** — remote read-back of the endpoint `type`: the
   follow-up 0.174.0 promised, the next reported field a remote

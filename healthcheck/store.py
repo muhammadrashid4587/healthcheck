@@ -128,7 +128,11 @@ class History:
         disagree with the incident lists. The bounded history
         can truncate a very long past, so this counts the
         incidents still recorded, not necessarily every incident
-        since the monitor first ran.
+        since the monitor first ran. A snapshot-backed history
+        overrides it to answer from the incident list its
+        snapshot reported — or None when that list hit the
+        payload's cap of 5, since the total past the cap is
+        unknown, never an invented 5.
         """
         return len(self._group_incidents(name))
 
@@ -587,6 +591,21 @@ class History:
         `type` back, since it has no endpoint config to judge
         from — a bare remote endpoint would otherwise read as
         the "http" default even when it is checked over TCP.
+        """
+        return None
+
+    def downtime_incident_state(self, name):
+        """The downtime/incident aggregates a snapshot reported.
+
+        A recorded history has no reported state: its downtime
+        windows, recent incidents and duration histogram are
+        judged live from its checks (`downtime_seconds_window`
+        / `recent_incidents` / `incident_duration_histogram`),
+        so this returns None. A snapshot-backed history (a
+        remote instance's `GET /api/status`) overrides it to
+        read the reported downtime windows / incidents /
+        histogram back, since it has no per-check records to
+        judge from.
         """
         return None
 

@@ -24,13 +24,16 @@ interval, latency budget, retries spent on the most recent
 check, and the actual HTTP status that check returned), and
 the policy around those checks (retries spent across its
 recorded history, whether a failed check is retried, the
-endpoint it depends on, and its maintenance windows), and
-how it is checked at all (its `type` — http or tcp), but
-no per-check records. So
-there is no latency sparkline and no incident list for a remote
-source — the page shows "-" for the sparkline and "No incidents
-recorded." rather than inventing either from one sample. A remote
-endpoint that is DOWN at scrape time is still counted down in the
+endpoint it depends on, and its maintenance windows),
+how it is checked at all (its `type` — http or tcp), and
+its downtime / incident aggregates (the outage time in the
+last 24h / 7d / 30d, its recent incidents, and their
+duration histogram), but no per-check records. So there is
+no latency sparkline for a remote source — the page shows
+"-" for the sparkline rather than inventing one from one
+sample — while its Downtime column and incident list render
+from the aggregates its snapshot reports. A remote endpoint
+that is DOWN at scrape time is still counted down in the
 section banner, like a local one.
 
 An unreachable instance, a non-200 response, bad JSON, or a payload
@@ -69,9 +72,12 @@ class ApiStatusHistory(History):
     Uptime and latency figures come straight from the snapshot —
     they were computed by the remote instance with the same rules
     as the local history math — while `recent` is empty, because a
-    snapshot carries no per-check records: no sparkline, no
-    incidents. `current` synthesises one entry per endpoint from
-    its snapshot status, so `endpoint_status` and the page table
+    snapshot carries no per-check records: no sparkline. Its
+    downtime windows, recent incidents and duration histogram
+    are read back from the aggregates the snapshot carries
+    (`downtime_incident_state`). `current` synthesises one entry
+    per endpoint from its snapshot status, so `endpoint_status`
+    and the page table
     judge it exactly like a local endpoint.
     """
 
@@ -162,8 +168,10 @@ class ApiStatusHistory(History):
         return self._entry(name)
 
     def recent(self, name, n=10):
-        # A snapshot has no per-check records: no sparkline and no
-        # incidents can be derived from it, and none are invented.
+        # A snapshot has no per-check records: no sparkline can
+        # be derived from it, and none is invented. (Its
+        # incidents are the reported aggregates, read back by
+        # `recent_incidents`.)
         return []
 
     def uptime_pct(self, name):
@@ -913,6 +921,241 @@ class ApiStatusHistory(History):
         """
         state = self.cert_expiry_alert_state(name)
         return None if state is None else state["cert_expires_at"]
+
+    def downtime_incident_state(self, name):
+        """The snapshot's reported downtime/incident aggregates.
+
+        Reads `downtime_24h_seconds`, `downtime_7d_seconds`,
+        `downtime_30d_seconds`, `recent_incidents` and
+        `duration_histogram` back out of the snapshot — the
+        same fields the remote instance's `GET /api/status`
+        judged its own Downtime column and recent-incidents
+        list from, so a remote source's column and list render
+        like a local endpoint's (`40m 0s`, the outages with
+        their histogram) instead of "-" and "No incidents
+        recorded." for want of per-check records, and a
+        re-served row and the downtime gauges keep the
+        aggregates they were scraped with. The state carries
+        those five fields under their snapshot names, the
+        incidents and buckets as copies.
+
+        An older snapshot that does not carry the five fields
+        at all returns None — unknown, not "no downtime, no
+        incidents" — and so does a malformed or
+        self-contradictory one (downtime outside its window
+        or shrinking as the window grows, more incidents
+        than the payload's cap of 5, an incident whose end /
+        ongoing flag / duration disagree, incidents out of
+        order or overlapping, a histogram that does not
+        bucket the incidents beside it, downtime beside no
+        incidents, an ongoing incident beside an UP status,
+        incidents beside a never-checked UNKNOWN, or a DOWN
+        status with no ongoing incident): no state is
+        invented, and the column and
+        list stay "-" / empty. The downtime windows sum
+        every recorded incident, not just the recent five,
+        so they may exceed the listed incidents' durations;
+        and the figures are as reported at scrape time — an
+        ongoing incident's duration and the downtime windows
+        do not accrue past it, exactly as the uptime figures
+        already behave, since a snapshot carries no
+        per-check records to re-judge them from.
+        """
+        ep = self._snapshot.get(name)
+        if ep is None or not all(
+                key in ep for key in ("downtime_24h_seconds",
+                                      "downtime_7d_seconds",
+                                      "downtime_30d_seconds",
+                                      "recent_incidents",
+                                      "duration_histogram")):
+            return None
+        downtime = {}
+        previous = 0.0
+        for key, window in (("downtime_24h_seconds", 24 * 3600),
+                            ("downtime_7d_seconds", 7 * 24 * 3600),
+                            ("downtime_30d_seconds",
+                             30 * 24 * 3600)):
+            value = ep[key]
+            if (isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(value)
+                    or not previous <= value <= window):
+                return None
+            downtime[key] = float(value)
+            previous = value
+        reported = ep["recent_incidents"]
+        if not isinstance(reported, list) or len(reported) > 5:
+            return None
+        incidents = []
+        for incident in reported:
+            if not isinstance(incident, dict) or not all(
+                    key in incident for key in
+                    ("start", "end", "checks", "ongoing",
+                     "duration_s")):
+                return None
+            start = incident["start"]
+            end = incident["end"]
+            checks = incident["checks"]
+            ongoing = incident["ongoing"]
+            duration = incident["duration_s"]
+            if (isinstance(start, bool)
+                    or not isinstance(start, (int, float))
+                    or not math.isfinite(start) or start <= 0
+                    or isinstance(checks, bool)
+                    or not isinstance(checks, int) or checks < 1
+                    or not isinstance(ongoing, bool)
+                    or isinstance(duration, bool)
+                    or not isinstance(duration, (int, float))
+                    or not math.isfinite(duration)
+                    or duration < 0):
+                return None
+            if ongoing != (end is None):
+                return None
+            if end is not None and (
+                    isinstance(end, bool)
+                    or not isinstance(end, (int, float))
+                    or not math.isfinite(end) or end < start
+                    or abs(duration - (end - start)) > 0.051):
+                return None
+            incidents.append({
+                "start": start, "end": end, "checks": checks,
+                "ongoing": ongoing,
+                "duration_s": float(duration)})
+        # Newest first, non-overlapping, and only the newest
+        # can still be running — the grouping that generated
+        # the payload produces nothing else.
+        for newer, older in zip(incidents, incidents[1:]):
+            if older["ongoing"] or older["end"] > newer["start"]:
+                return None
+        status = ep["status"]
+        ongoing = bool(incidents and incidents[0]["ongoing"])
+        if status == "DOWN" and not ongoing:
+            return None
+        if status in ("UP", "UNKNOWN") and ongoing:
+            return None
+        if status == "UNKNOWN" and incidents:
+            return None
+        if not incidents and downtime["downtime_30d_seconds"]:
+            return None
+        histogram = ep["duration_histogram"]
+        if not isinstance(histogram, list) or len(histogram) != len(
+                self.DURATION_HISTOGRAM_BUCKETS):
+            return None
+        counts = [0] * len(self.DURATION_HISTOGRAM_BUCKETS)
+        for incident in incidents:
+            for i, (_label, low, high) in enumerate(
+                    self.DURATION_HISTOGRAM_BUCKETS):
+                if incident["duration_s"] >= low and (
+                        high is None
+                        or incident["duration_s"] < high):
+                    counts[i] += 1
+                    break
+        buckets = []
+        for bucket, (label, low, high), count in zip(
+                histogram, self.DURATION_HISTOGRAM_BUCKETS,
+                counts):
+            if not isinstance(bucket, dict) or not all(
+                    key in bucket for key in
+                    ("label", "min_s", "max_s", "count")):
+                return None
+            if (bucket["label"] != label
+                    or isinstance(bucket["min_s"], bool)
+                    or bucket["min_s"] != low
+                    or isinstance(bucket["max_s"], bool)
+                    or bucket["max_s"] != high
+                    or isinstance(bucket["count"], bool)
+                    or bucket["count"] != count):
+                return None
+            buckets.append({"label": label, "min_s": low,
+                            "max_s": high, "count": count})
+        return {**downtime, "recent_incidents": incidents,
+                "duration_histogram": buckets}
+
+    def downtime_seconds_window(self, name, seconds, now=None):
+        """The snapshot's reported downtime for a window.
+
+        The 24h / 7d / 30d figures the snapshot carries, as
+        reported at scrape time (`now` cannot re-judge them
+        without per-check records, exactly as the uptime
+        windows behave). Any other window, and an older or
+        malformed snapshot, reports 0.0 — the fallback a
+        remote source showed before the aggregates were read
+        back, so the Downtime column stays "-".
+        """
+        state = self.downtime_incident_state(name)
+        if state is None:
+            return 0.0
+        for window, key in ((24 * 3600, "downtime_24h_seconds"),
+                            (7 * 24 * 3600,
+                             "downtime_7d_seconds"),
+                            (30 * 24 * 3600,
+                             "downtime_30d_seconds")):
+            if seconds == window:
+                return state[key]
+        return 0.0
+
+    def recent_incidents(self, name, limit=5, now=None):
+        """The snapshot's reported recent incidents, newest first.
+
+        At most the five the payload carries, sliced to
+        `limit` like a recorded history's; durations are as
+        reported at scrape time, so an ongoing incident's
+        does not accrue to `now`. An older or malformed
+        snapshot reports none, rather than inventing one
+        from the current status.
+        """
+        state = self.downtime_incident_state(name)
+        if state is None:
+            return []
+        return [dict(incident) for incident in
+                state["recent_incidents"][:limit]]
+
+    def incident_duration_histogram(self, name, limit=None,
+                                    now=None):
+        """The snapshot's reported duration histogram.
+
+        Bucketed from the reported incidents sliced to
+        `limit`, so it can never disagree with the incidents
+        `recent_incidents` lists at the same limit; at the
+        payload's own limit of 5 (or no limit) that is the
+        histogram the snapshot carried, which the state
+        already checked against those incidents. An older or
+        malformed snapshot gets all zeroes, like an endpoint
+        with no incidents.
+        """
+        incidents = self.recent_incidents(name, limit=limit,
+                                          now=now)
+        counts = [0] * len(self.DURATION_HISTOGRAM_BUCKETS)
+        for incident in incidents:
+            for i, (_label, low, high) in enumerate(
+                    self.DURATION_HISTOGRAM_BUCKETS):
+                if incident["duration_s"] >= low and (
+                        high is None
+                        or incident["duration_s"] < high):
+                    counts[i] += 1
+                    break
+        return [{"label": label, "min_s": low, "max_s": high,
+                 "count": count}
+                for (label, low, high), count in zip(
+                    self.DURATION_HISTOGRAM_BUCKETS, counts)]
+
+    def incidents_total(self, name):
+        """The snapshot's reported incident count, or None.
+
+        The payload caps its incident list at 5, so below the
+        cap the list is the whole recorded history and its
+        length is the total; at the cap the total is unknown
+        — at least 5 — and None says so, rather than an
+        invented 5, exactly as an unreported retries total
+        is None. An older or malformed snapshot reports 0,
+        the fallback a remote source showed before the
+        aggregates were read back.
+        """
+        state = self.downtime_incident_state(name)
+        if state is None:
+            return 0
+        total = len(state["recent_incidents"])
+        return total if total < 5 else None
 
 
 def _status_url(url):
