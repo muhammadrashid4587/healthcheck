@@ -12,8 +12,9 @@ A snapshot is not history: it carries the remote instance's current
 status and its uptime figures (all-time, 24h, 7d, computed by the
 remote instance with the same rules), its latency percentiles and
 the p95/p99 latency-alert state it judged them against (threshold,
-alert, sample size, and when the breach alert fired), but no
-per-check records. So
+alert, sample size, and when the breach alert fired), and its
+TLS certificate expiry with the warning window and when the
+cert-expiry alert fired, but no per-check records. So
 there is no latency sparkline and no incident list for a remote
 source — the page shows "-" for the sparkline and "No incidents
 recorded." rather than inventing either from one sample. A remote
@@ -284,6 +285,82 @@ class ApiStatusHistory(History):
         The p99 twin of `latency_p95_alert_state`.
         """
         return self._latency_alert_state(name, "p99")
+
+    def cert_expiry_alert_state(self, name):
+        """The snapshot's reported cert-expiry state, or None.
+
+        Reads `cert_expires_at`, `cert_expiry_warn_days` and
+        `cert_expiry_alerted_at` back out of the snapshot — the
+        same fields the remote instance's `GET /api/status`
+        judged its own Cert expires column from, so a remote
+        source's column renders like a local endpoint's
+        (alerted time included) instead of a bare "-" for want
+        of per-check records. The state is
+        {"cert_expires_at", "warn_days", "alerted_at"}; the
+        warning window and the alerted-at field are optional —
+        an older snapshot without either still reads back, with
+        no reported window (the caller defaults it) and no
+        alerted time — since the window only decides "(soon)"
+        and the alerted time only decorates the cell.
+
+        An older snapshot that does not carry `cert_expires_at`
+        at all returns None — unknown, not "no certificate" —
+        and so does a malformed or self-contradictory one (a
+        non-positive expiry or warning window, a bad alerted
+        time, an alerted time beside no certificate at all):
+        no state is invented, and the column stays "-". An
+        explicit null expiry is a reported state, though: the
+        remote endpoint saw no certificate, so the state
+        carries it and the column shows "-" for that reason
+        instead. An alerted time beside a certificate outside
+        the warning window is not a contradiction — the record
+        is per certificate, and a warning window narrowed after
+        the alert fired does not un-fire it, exactly as a local
+        record still counts then.
+        """
+        ep = self._snapshot.get(name)
+        if ep is None or "cert_expires_at" not in ep:
+            return None
+        expires_at = ep["cert_expires_at"]
+        if expires_at is not None and (
+                isinstance(expires_at, bool)
+                or not isinstance(expires_at, (int, float))
+                or expires_at <= 0):
+            return None
+        warn_days = ep.get("cert_expiry_warn_days")
+        if warn_days is not None and (
+                isinstance(warn_days, bool)
+                or not isinstance(warn_days, (int, float))
+                or warn_days <= 0):
+            return None
+        # When the cert-expiry alert fired for this certificate,
+        # or None when it has not fired (or an older snapshot
+        # does not carry the field). A time beside no
+        # certificate contradicts the per-certificate record —
+        # there is no certificate it could have fired for — so
+        # that snapshot is not judged.
+        alerted_at = ep.get("cert_expiry_alerted_at")
+        if alerted_at is not None and (
+                isinstance(alerted_at, bool)
+                or not isinstance(alerted_at, (int, float))
+                or alerted_at <= 0 or expires_at is None):
+            return None
+        return {
+            "cert_expires_at": expires_at,
+            "warn_days": warn_days,
+            "alerted_at": alerted_at,
+        }
+
+    def cert_expiry(self, name):
+        """The snapshot's reported certificate expiry, or None.
+
+        From the same reported state `cert_expiry_alert_state`
+        reads back, so a malformed or self-contradictory
+        snapshot shows no expiry at all rather than days
+        beside an alerted time that cannot be judged.
+        """
+        state = self.cert_expiry_alert_state(name)
+        return None if state is None else state["cert_expires_at"]
 
 
 def _status_url(url):

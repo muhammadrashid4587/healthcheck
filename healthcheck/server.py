@@ -316,15 +316,27 @@ def endpoint_cert_expiry_text(history, name, ep, now=None,
     it fired for this certificate, the time is appended
     ("5d (soon) alerted 06:12"); a record for a different
     (renewed) certificate does not count. The static status page
-    passes none — a snapshot carries no alert records — so it
-    shows just the days, like the dashboard shows once the
-    endpoint has recovered. Shared by the dashboard and the
-    static status page, so the two can never disagree.
+    passes none for a local source — a snapshot carries no alert
+    records — so it shows just the days, like the dashboard
+    shows once the endpoint has recovered; a remote source's
+    snapshot reports the expiry, warning window and alerted
+    time itself, and those read back through
+    `history.cert_expiry_alert_state`, so its cell appends the
+    time too. An endpoint naming its own warning window wins
+    over the reported one — explicit config beats a scraped
+    snapshot — but the reported alerted time still counts: the
+    record is per certificate, not per window, exactly as a
+    local record survives a narrowed window. Shared by the
+    dashboard and the static status page, so the two can never
+    disagree.
     """
     expires_at = history.cert_expiry(name)
     if expires_at is None:
         return "-"
+    reported = history.cert_expiry_alert_state(name) or {}
     warn_days = ep.get("cert_expiry_warn_days")
+    if warn_days is None:
+        warn_days = reported.get("warn_days")
     if warn_days is None:
         warn_days = DEFAULT_CERT_EXPIRY_WARN_DAYS
     days = cert_expiry_days(expires_at, now=now)
@@ -334,12 +346,18 @@ def endpoint_cert_expiry_text(history, name, ep, now=None,
         text = f"{days}d (soon)"
     else:
         text = f"{days}d"
+    alerted = None
     if cert_alert is not None \
             and cert_alert.get("cert_expires_at") == expires_at:
         alerted = cert_alert.get("alerted_at")
-        if alerted is not None:
-            text += (" alerted " + time.strftime(
-                "%H:%M", time.localtime(alerted)))
+    if alerted is None \
+            and reported.get("cert_expires_at") == expires_at:
+        # A remote source's snapshot reports when its
+        # cert-expiry alert fired; the state read it back.
+        alerted = reported.get("alerted_at")
+    if alerted is not None:
+        text += (" alerted " + time.strftime(
+            "%H:%M", time.localtime(alerted)))
     return text
 
 
@@ -916,7 +934,9 @@ def status_snapshot(history, endpoints, now=None,
     "cert_expiry_alerted_at" is the epoch second the cert-expiry
     alert fired for the endpoint's current certificate, or None
     when it has not fired — a record for a different (renewed)
-    certificate does not count. When `latency_p95_alerts` is
+    certificate does not count; a snapshot-backed history falls
+    back to the alerted time it read back, so a re-served row
+    keeps the time it was scraped with. When `latency_p95_alerts` is
     given (the shared p95-breach-alert records from the checker
     loop), "latency_p95_alerted_at" is the epoch second the p95
     breach alert fired for the current crossing, or None when it
@@ -963,15 +983,28 @@ def status_snapshot(history, endpoints, now=None,
         if alert.get("month") == month_str:
             alerted_at = alert.get("alerted_at")
         expires_at = history.cert_expiry(name)
+        reported_cert = history.cert_expiry_alert_state(name) or {}
         warn_days = ep.get("cert_expiry_warn_days")
+        if warn_days is None:
+            # A snapshot-backed history reports the warning
+            # window its expiry was judged against, and the row
+            # must carry that window, not the default.
+            warn_days = reported_cert.get("warn_days")
         if warn_days is None:
             warn_days = DEFAULT_CERT_EXPIRY_WARN_DAYS
         ref = now if now is not None else time.time()
         cert_alert = (cert_alerts or {}).get(name) or {}
+        # The alerter's record wins; a snapshot-backed history
+        # falls back to the alerted time it read back, so a
+        # re-served row keeps the time it was scraped with.
         cert_alerted_at = (
             cert_alert.get("alerted_at")
             if cert_alert.get("cert_expires_at") == expires_at
             else None)
+        if cert_alerted_at is None \
+                and reported_cert.get("cert_expires_at") \
+                == expires_at:
+            cert_alerted_at = reported_cert.get("alerted_at")
         # The last down alert for the current outage, and how long
         # until it pages again: only a DOWN endpoint with a
         # cooldown and a page behind it has a countdown — a
@@ -1477,6 +1510,12 @@ def cert_expiry_snapshot(history, endpoints, now=None):
         name = ep["name"]
         expires_at = history.cert_expiry(name)
         warn_days = ep.get("cert_expiry_warn_days")
+        if warn_days is None:
+            # A snapshot-backed history reports its own window;
+            # the row carries the window its text was judged
+            # against.
+            reported = history.cert_expiry_alert_state(name) or {}
+            warn_days = reported.get("warn_days")
         if warn_days is None:
             warn_days = DEFAULT_CERT_EXPIRY_WARN_DAYS
         rows.append({

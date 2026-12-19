@@ -499,6 +499,21 @@ class History:
         """The p99 twin of `latency_p95_alert_state`."""
         return None
 
+    def cert_expiry_alert_state(self, name):
+        """The cert-expiry state a snapshot reported, or None.
+
+        A recorded history has no reported state: the expiry is
+        read live from the most recent check (`cert_expiry`), the
+        warning window from the endpoint's config, and the fired
+        time from the alerter's records, so this returns None. A
+        snapshot-backed history (a remote instance's
+        `GET /api/status`) overrides it to read the reported
+        expiry / warning window / alerted-at back, since it has
+        neither the endpoint config nor the per-check records to
+        judge from.
+        """
+        return None
+
     def save(self, path):
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:

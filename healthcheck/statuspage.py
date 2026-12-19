@@ -51,11 +51,16 @@ from the same `endpoint_depends_on_text` and
 can never disagree; an extra source's endpoints carry no config, so
 they show "-" for both. A static snapshot carries no alert
 records, so unlike the live dashboard the page does not append
-the time a cert-expiry alert fired. An extra source's endpoints
-carry no config, so they show "-" for Method and Headers; a file
-source still shows real HTTP status and Cert expires from its
-recorded checks, while a remote source shows "-" for those too —
-a snapshot carries no per-check records. The Latency p50 / p95 / p99 column is the
+the time a cert-expiry alert fired for a local source; a remote
+source's snapshot reports the expiry, warning window and
+alerted time itself, so its Cert expires cell appends the time
+like the live dashboard's ("-" for an older snapshot that
+carries no cert fields, or a malformed one; a snapshot without
+the alerted-at field shows the days bare). An extra source's
+endpoints carry no config, so they show "-" for Method and
+Headers; a file source still shows real HTTP status and Cert
+expires from its recorded checks, while a remote source shows
+"-" for HTTP status — a snapshot carries no per-check records. The Latency p50 / p95 / p99 column is the
 nearest-rank percentiles over the last 24 hours of recorded
 latencies, ending in the sample size ("12.0 / 45.0 / 90.0 ms
 (3 checks)"), from the same `latency_percentiles_text` the
@@ -263,12 +268,15 @@ def _render_source(history, endpoints, generated, label=None,
         # ever seen (plain http / tcp, never-checked, or a check
         # that could not read the peer certificate). A static
         # snapshot carries no cert-alert records, so no "alerted"
-        # time is appended, unlike the live dashboard. An extra
-        # source's endpoints carry no config, so they show "-"
-        # for Method and Headers; a file source still shows its
-        # recorded HTTP status and cert expiry, while a remote
-        # source shows "-" for those too — its snapshot carries
-        # no per-check records.
+        # time is appended for a local source, unlike the live
+        # dashboard; a remote source's snapshot reports the
+        # expiry, warning window and alerted time itself, and
+        # they read back, so its cell appends the time too. An
+        # extra source's endpoints carry no config, so they show
+        # "-" for Method and Headers; a file source still shows
+        # its recorded HTTP status and cert expiry, while a
+        # remote source shows "-" for HTTP status — its snapshot
+        # carries no per-check records.
         method_text = endpoint_method_text(ep)
         headers_text = endpoint_headers_text(ep)
         http_status = endpoint_http_status_text(ep, cur)

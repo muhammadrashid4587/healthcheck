@@ -295,7 +295,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   seen). All four come from the same helpers the dashboard reads,
   so the two pages can never disagree; a snapshot carries no alert
   records, so unlike the live dashboard the page does not append
-  the time a cert-expiry alert fired.
+  the time a cert-expiry alert fired for a local source. A remote
+  source's Cert expires cell renders from the expiry, warning
+  window and alerted-at time its snapshot reports, like a local
+  endpoint's — `5d (soon) alerted 06:12` (`-` for an older
+  snapshot that carries no cert fields, or a malformed one; a
+  snapshot without the alerted-at field shows the days bare).
   The Latency budget column is the endpoint's `max_latency_ms`
   (`-` when it has none), Check every is its `check_interval_s`
   (`-` when it uses the global interval), and Retries is the
@@ -3469,6 +3474,19 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Remote read-back of the cert-expiry fields:
+  `ApiStatusHistory` reads `cert_expires_at` /
+  `cert_expiry_warn_days` / `cert_expiry_alerted_at` back, so a
+  remote source's Cert expires cell renders like a local
+  endpoint's — `5d (soon) alerted 06:12`, the reported warning
+  window deciding "(soon)"; the window and alerted-at fields
+  are optional (an older snapshot without them shows the days
+  bare, the window defaulted), an alerted time beside no
+  certificate is self-contradictory and stays `-`, a caller
+  naming its own window wins for "(soon)" but keeps the
+  reported time (the record is per certificate), and a
+  re-served `GET /api/status` row keeps the expiry, window and
+  time it was scraped with — done in 0.169.0.
 - [x] Remote read-back of the latency alerted-at fields:
   `ApiStatusHistory` also reads `latency_p95_alerted_at` /
   `latency_p99_alerted_at` back, so a remote source's firing
@@ -3491,6 +3509,40 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.169.0** — remote read-back of the cert-expiry fields: the
+  follow-up 0.168.0 promised, starting with the cert-expiry
+  alerted time. A remote source's Cert expires cell still
+  showed `-` — its history has no per-check records to read an
+  expiry from — though the scraped payload carried
+  `cert_expires_at`, `cert_expiry_warn_days` and
+  `cert_expiry_alerted_at` all along. `ApiStatusHistory` now
+  reads those back into a reported state
+  (`cert_expiry_alert_state`, with `cert_expiry` answering from
+  the same state; a locally recorded history has no reported
+  state, its expiry still coming from its checks and its fired
+  time from the alerter's records), so the dashboard/static-page
+  text helper renders a remote cell exactly as a local one —
+  `5d (soon) alerted 06:12`, the reported warning window
+  deciding "(soon)" rather than the 30-day default — and a
+  re-served `GET /api/status` row keeps the expiry, window and
+  time it was scraped with (the alerter's own record still wins
+  where one exists). The warning-window and alerted-at fields
+  are optional: an older snapshot without them, or a null
+  alerted-at beside a warning, reads back with the window
+  defaulted and no fired time rather than failing the whole
+  state. A caller naming its own warning window wins for
+  "(soon)" but keeps the reported time, since the record is per
+  certificate, not per window. Honest limits: a malformed field
+  (a non-positive expiry or window, a bad alerted time), or an
+  alerted time beside no certificate at all — which contradicts
+  the per-certificate record — makes the whole reported state
+  unreadable and the cell stays `-`, like the latency fields;
+  the other alerted-at fields (`sla_breach_alerted_at`,
+  `last_alerted_at`) are still not read back, so a remote
+  source's SLA/down cells show no alerted time. Next: read
+  those back the same way, starting with the SLA breach
+  alerted time beside the remote SLA breach column.
 
 - **0.168.0** — remote read-back of the latency alerted-at
   fields: the follow-up 0.167.0 promised. The threshold, alert
