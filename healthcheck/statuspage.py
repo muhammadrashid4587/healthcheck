@@ -28,8 +28,9 @@ incidents, plus an SLA breach column after the Last error column
 the page's calendar month, "-" otherwise — from the same
 `endpoint_sla_breach_text` the dashboard reads, so the two pages
 can never disagree; a static snapshot carries no alert records,
-so no "alerted" time is appended, and an extra source's
-endpoints carry no config, so they always show "-"). The Method column is the HTTP method the endpoint is
+so no "alerted" time is appended for a local source, while a
+remote source's reported breach renders like a local endpoint's,
+alerted time included). The Method column is the HTTP method the endpoint is
 checked with ("-" when it uses the default GET, and for TCP
 endpoints); Headers lists the names of the extra request headers
 the check sends, never the values ("-" when it sends none); HTTP
@@ -89,10 +90,16 @@ endpoint is not DOWN. The Alert at column is the endpoint's own
 `alert_threshold` (the flap threshold in effect when it sets none)
 and the Cooldown column is its `alert_cooldown_s` ("-" when it
 never re-pages); a static snapshot carries no alert records, so
-unlike the live dashboard it cannot show the time until the next
-re-page while an endpoint is DOWN — it shows the configured
-cooldown, the same value the dashboard shows for a recovered
-endpoint. The output
+for a local source, unlike the live dashboard, it cannot show the
+time until the next re-page while an endpoint is DOWN — it shows
+the configured cooldown, the same value the dashboard shows for a
+recovered endpoint. A remote source's snapshot reports its outage
+start, fail streak, threshold, cooldown and paged time itself, so
+its Down since / Fail streak / Alert at / Cooldown cells render
+like a local endpoint's, countdown included ("-" / 0 / the default
+threshold for an older snapshot that carries no down-alert fields,
+or a malformed one; a snapshot without the paged-time field shows
+the cooldown bare). The output
 has no external references (no scripts, stylesheets, images or links
 to other hosts), so the file works from any static host or straight
 off disk. It is a snapshot: regenerate it to update it.
@@ -107,8 +114,8 @@ import html
 import os
 import time
 
-from .flap import DEFAULT_THRESHOLD
-from .server import (endpoint_cert_expiry_text, endpoint_check_interval_text,
+from .server import (endpoint_alert_at_text, endpoint_cert_expiry_text,
+                     endpoint_check_interval_text, endpoint_cooldown_text,
                      endpoint_depends_on_text, endpoint_downtime_text,
                      endpoint_headers_text,
                      endpoint_http_status_text,
@@ -238,7 +245,8 @@ def _render_source(history, endpoints, generated, label=None,
                else "skipped" if status == "SKIPPED"
                else "maintenance" if status == "MAINTENANCE" else "")
         # Alert at / Cooldown, next to the Fail streak, exactly as
-        # the dashboard shows them: the endpoint's own
+        # the dashboard shows them — from the same helpers, so the
+        # two pages can never disagree: the endpoint's own
         # `alert_threshold` (the flap threshold, 3 by default, when
         # it sets none — the CLI resolves the configured flap
         # threshold onto the endpoint before the page is written,
@@ -246,16 +254,17 @@ def _render_source(history, endpoints, generated, label=None,
         # streak next to it says how close the endpoint is to
         # paging; and its `alert_cooldown_s` ("300 s", "-" when it
         # never re-pages and alerts exactly once per outage). A
-        # static snapshot has no alert records, so there is no
-        # live re-alert countdown to append while the endpoint is
-        # DOWN — the configured cooldown is what the page shows,
-        # the same value the dashboard shows once the endpoint
-        # has recovered.
-        alert_at = ep.get("alert_threshold")
-        if alert_at is None:
-            alert_at = DEFAULT_THRESHOLD
-        cooldown = ep.get("alert_cooldown_s")
-        cooldown_text = f"{cooldown:g} s" if cooldown is not None else "-"
+        # static snapshot has no alert records, so for a local
+        # source there is no live re-alert countdown to append
+        # while the endpoint is DOWN — the configured cooldown is
+        # what the page shows, the same value the dashboard shows
+        # once the endpoint has recovered; a remote source's
+        # snapshot reports its threshold, cooldown and paged
+        # time, and those read back, so its cells render like a
+        # local endpoint's, countdown included.
+        alert_at = endpoint_alert_at_text(history, ep)
+        cooldown_text = endpoint_cooldown_text(
+            history, ep, status, now=generated)
         # Method / Headers / HTTP status / Cert expires, right
         # after the Cooldown column, exactly as the dashboard
         # shows them — from the same helpers the dashboard reads,

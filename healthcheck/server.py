@@ -688,6 +688,66 @@ def endpoint_last_error_text(history, name):
     return history.last_error(name) or "-"
 
 
+def endpoint_alert_at_text(history, ep):
+    """The endpoint's Alert at threshold, as text.
+
+    The endpoint's own `alert_threshold` when set, else the
+    threshold a snapshot-backed history read back (a remote
+    source's endpoints carry no config, so its column shows the
+    threshold its snapshot was judged against), else the flap
+    threshold (3 by default). Shared by the dashboard and the
+    static status page, so the two can never disagree.
+    """
+    threshold = ep.get("alert_threshold")
+    if threshold is None:
+        reported = history.down_alert_state(ep["name"]) or {}
+        threshold = reported.get("alert_threshold")
+    if threshold is None:
+        threshold = DEFAULT_THRESHOLD
+    return str(threshold)
+
+
+def endpoint_cooldown_text(history, ep, status, now=None,
+                           alert_records=None):
+    """The endpoint's Cooldown column text.
+
+    The endpoint's `alert_cooldown_s` ("300 s", "-" when it
+    never re-pages) — its own when set, else the cooldown a
+    snapshot-backed history read back, so a remote source's
+    column renders like a local endpoint's. While the endpoint
+    is DOWN and a page is behind it, the time until it pages
+    again is appended ("300 s (re-alert in 4m 12s)", "300 s
+    (re-alert due)" once the cooldown has elapsed): the paged
+    time comes from `alert_records` (the live down-alert
+    records) when given, else from the reported state a
+    snapshot read back, so a remote source shows the countdown
+    too. A recovery clears the record, so a recovered endpoint
+    shows just the configured cooldown. Shared by the dashboard
+    and the static status page, so the two can never disagree.
+    """
+    reported = history.down_alert_state(ep["name"]) or {}
+    cooldown = ep.get("alert_cooldown_s")
+    if cooldown is None:
+        cooldown = reported.get("alert_cooldown_s")
+    if cooldown is None:
+        return "-"
+    text = f"{cooldown:g} s"
+    record = (alert_records or {}).get(ep["name"]) or {}
+    last_alerted_at = record.get("alerted_at")
+    if last_alerted_at is None:
+        # The alerter's record wins; a snapshot-backed history
+        # falls back to the paged time it read back.
+        last_alerted_at = reported.get("last_alerted_at")
+    if status == "DOWN" and last_alerted_at is not None:
+        ref = time.time() if now is None else now
+        remaining = cooldown - (ref - last_alerted_at)
+        if remaining > 0:
+            text += f" (re-alert in {format_duration(remaining)})"
+        else:
+            text += " (re-alert due)"
+    return text
+
+
 def endpoint_sla_breach_text(history, endpoints, name, now=None,
                              sla_alerts=None):
     """The endpoint's SLA breach this month, or "-".
@@ -929,7 +989,13 @@ def status_snapshot(history, endpoints, now=None,
     pages again while it stays DOWN — 0 when the cooldown has
     already elapsed, None when it is not down, has no cooldown,
     or never paged — so an operator can see the next page coming
-    without waiting for it.
+    without waiting for it; a snapshot-backed history falls back
+    to the outage start / streak / threshold / cooldown / paged
+    time it read back (a caller naming its own threshold or
+    cooldown wins over the reported one, the paged time still
+    counting, since the record is per outage), so a re-served row
+    keeps the down-alert fields it was scraped with, the
+    remaining cooldown re-derived from them.
     "recent_incidents" is the endpoint's recent outages, newest
     first (at most 5) — each {"start", "end", "checks", "ongoing",
     "duration_s"}, grouped the same way as the static status
@@ -1068,7 +1134,21 @@ def status_snapshot(history, endpoints, now=None,
         # shows no pending re-alert.
         alert_record = (alert_records or {}).get(name) or {}
         last_alerted_at = alert_record.get("alerted_at")
+        reported_down = history.down_alert_state(name) or {}
+        if last_alerted_at is None:
+            # The alerter's record wins; a snapshot-backed
+            # history falls back to the paged time it read
+            # back, so a re-served row keeps the time it was
+            # scraped with.
+            last_alerted_at = reported_down.get("last_alerted_at")
         cooldown = ep.get("alert_cooldown_s")
+        if cooldown is None:
+            cooldown = reported_down.get("alert_cooldown_s")
+        alert_threshold = ep.get("alert_threshold")
+        if alert_threshold is None:
+            alert_threshold = reported_down.get("alert_threshold")
+        if alert_threshold is None:
+            alert_threshold = DEFAULT_THRESHOLD
         if (status == "DOWN" and cooldown is not None
                 and last_alerted_at is not None):
             cooldown_remaining = round(
@@ -1167,10 +1247,7 @@ def status_snapshot(history, endpoints, now=None,
             "sla_breach_alerted_at": alerted_at,
             "down_since": history.down_since(name),
             "consecutive_failures": history.consecutive_failures(name),
-            "alert_threshold": (
-                ep.get("alert_threshold")
-                if ep.get("alert_threshold") is not None
-                else DEFAULT_THRESHOLD),
+            "alert_threshold": alert_threshold,
             "alert_cooldown_s": cooldown,
             "last_alerted_at": last_alerted_at,
             "alert_cooldown_remaining_s": cooldown_remaining,
@@ -1204,7 +1281,9 @@ def status_payload_from_history(history, endpoints, now=None,
     `latency_p95_alerted_at`, `latency_p99_alerted_at`,
     `last_alerted_at`, `alert_cooldown_remaining_s`) are None
     here, like the static status page — the history file does not
-    record when an alert fired. `status_page_sources` and
+    record when an alert fired (a snapshot-backed history is the
+    exception: it falls back to the times it read back).
+    `status_page_sources` and
     `latency_p95_window_hours` are the config values in effect,
     passed through so the flag lists the same sources and judges
     the percentiles over the same window as the live endpoint.
@@ -3629,6 +3708,9 @@ def render_dashboard(history, endpoints, now=None,
     12s)", "300 s (re-alert due)" once the cooldown has elapsed
     and the next check will page); a recovery clears the record,
     so a recovered endpoint shows just the configured cooldown.
+    A snapshot-backed history's reported threshold, cooldown and
+    paged time read back, so its Alert at / Cooldown cells render
+    like a local endpoint's, countdown included.
     When `cert_alerts` carries a record for the
     endpoint's current certificate, the time its expiry alert
     fired is appended ("5d (soon) alerted 06:12"). The Latency p95
@@ -3770,33 +3852,16 @@ def render_dashboard(history, endpoints, now=None,
         # the outage pages, so the two columns together say how
         # close the endpoint is to paging.
         streak_text = str(history.consecutive_failures(name))
-        alert_at = ep.get("alert_threshold")
-        if alert_at is None:
-            alert_at = DEFAULT_THRESHOLD
-        alert_text = str(alert_at)
-        # How long between pages while the outage continues: the
-        # endpoint's own `alert_cooldown_s` ("300 s"), "-" when it
-        # never re-pages. While DOWN with a page behind it, the
-        # time until the next page is appended, so the operator
-        # sees the re-alert coming — and "re-alert due" once the
-        # cooldown has elapsed and the next check will page. A
-        # recovery clears the alert record, so a recovered
-        # endpoint shows just the configured cooldown.
-        cooldown = ep.get("alert_cooldown_s")
-        if cooldown is None:
-            cooldown_text = "-"
-        else:
-            cooldown_text = f"{cooldown:g} s"
-            alert_record = (alert_records or {}).get(name) or {}
-            last_alerted_at = alert_record.get("alerted_at")
-            if (status == "DOWN" and last_alerted_at is not None):
-                remaining = cooldown - (ref - last_alerted_at)
-                if remaining > 0:
-                    cooldown_text += (
-                        " (re-alert in "
-                        f"{format_duration(remaining)})")
-                else:
-                    cooldown_text += " (re-alert due)"
+        # Alert at / Cooldown, from the same helpers the static
+        # status page reads, so the two pages can never disagree:
+        # the endpoint's own threshold / cooldown when set, else
+        # the ones a snapshot-backed history read back, and while
+        # DOWN with a page behind it the re-alert countdown, the
+        # paged time from the live records or the reported state.
+        alert_text = endpoint_alert_at_text(history, ep)
+        cooldown_text = endpoint_cooldown_text(
+            history, ep, status, now=ref,
+            alert_records=alert_records)
         # When the endpoint's TLS certificate expires — whole days
         # left, "expired" once it has lapsed, "(soon)" inside the
         # endpoint's warning window — from the same helper the

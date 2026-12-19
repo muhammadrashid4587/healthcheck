@@ -14,9 +14,10 @@ remote instance with the same rules), its latency percentiles and
 the p95/p99 latency-alert state it judged them against (threshold,
 alert, sample size, and when the breach alert fired), and its
 TLS certificate expiry with the warning window and when the
-cert-expiry alert fired, and its SLA target with this month's
-breach, shortfall and when the breach alert fired, but no
-per-check records. So
+cert-expiry alert fired, its SLA target with this month's
+breach, shortfall and when the breach alert fired, and its
+current outage with the fail streak, alert threshold, re-page
+cooldown and when it last paged, but no per-check records. So
 there is no latency sparkline and no incident list for a remote
 source — the page shows "-" for the sparkline and "No incidents
 recorded." rather than inventing either from one sample. A remote
@@ -441,6 +442,126 @@ class ApiStatusHistory(History):
             "alerted_at": alerted_at,
             "month": month,
         }
+
+    def down_alert_state(self, name):
+        """The snapshot's reported down-alert state, or None.
+
+        Reads `down_since`, `consecutive_failures`,
+        `alert_threshold`, `alert_cooldown_s` and
+        `last_alerted_at` back out of the snapshot — the same
+        fields the remote instance's `GET /api/status` judged
+        its own Down since / Fail streak / Alert at / Cooldown
+        columns from, so a remote source's columns render like
+        a local endpoint's (re-alert countdown included)
+        instead of "-" / 0 / the default threshold for want of
+        endpoint config or per-check records. The state carries
+        those five fields under their snapshot names; the
+        last-paged field is optional — an older snapshot
+        without it still reads back, with no paged time — since
+        it only decorates the cooldown. The remaining-cooldown
+        figure is not read back: it is derived from the
+        cooldown and the paged time, exactly as a local row
+        derives it, so it can never disagree with them.
+
+        An older snapshot that does not carry the outage /
+        streak / threshold / cooldown fields at all returns
+        None — unknown, not "no outage" — and so does a
+        malformed or self-contradictory one (a non-positive
+        threshold or cooldown, a bad streak, a streak beside no
+        outage start or the reverse, a DOWN endpoint with no
+        failure run, a failure run beside a SKIPPED /
+        MAINTENANCE / UNKNOWN status, a paged time beside no
+        outage or before the outage started): no state is
+        invented, and the columns stay as they were. An
+        explicit null cooldown is a reported state, though:
+        the remote endpoint never re-pages, so the state
+        carries it and the column shows "-" for that reason
+        instead. A still-UP endpoint may carry a failure run —
+        unconfirmed failures below the flap threshold — and a
+        paged time beside it is not judged either way, since
+        the flap threshold is not in the snapshot.
+        """
+        ep = self._snapshot.get(name)
+        if ep is None or not all(
+                key in ep for key in ("down_since",
+                                      "consecutive_failures",
+                                      "alert_threshold",
+                                      "alert_cooldown_s")):
+            return None
+        down_since = ep["down_since"]
+        if down_since is not None and (
+                isinstance(down_since, bool)
+                or not isinstance(down_since, (int, float))
+                or down_since <= 0):
+            return None
+        streak = ep["consecutive_failures"]
+        if isinstance(streak, bool) or not isinstance(streak, int) \
+                or streak < 0:
+            return None
+        threshold = ep["alert_threshold"]
+        if isinstance(threshold, bool) \
+                or not isinstance(threshold, int) or threshold < 1:
+            return None
+        cooldown = ep["alert_cooldown_s"]
+        if cooldown is not None and (
+                isinstance(cooldown, bool)
+                or not isinstance(cooldown, (int, float))
+                or cooldown <= 0):
+            return None
+        # The outage start and the streak are the same run of
+        # failures, so they are present together or not at
+        # all; a DOWN endpoint is that run confirmed, and a
+        # skipped / maintenance / never-checked endpoint ran
+        # no check that could start one.
+        if (streak == 0) != (down_since is None):
+            return None
+        status = ep["status"]
+        if status == "DOWN" and down_since is None:
+            return None
+        if status in ("SKIPPED", "MAINTENANCE", "UNKNOWN") \
+                and down_since is not None:
+            return None
+        # When the current outage last paged, or None when it
+        # never paged (or an older snapshot does not carry the
+        # field). A time beside no outage contradicts the
+        # per-outage record — a recovery clears it — and so
+        # does one before the outage started, which the
+        # generating instance never emits.
+        last_alerted_at = ep.get("last_alerted_at")
+        if last_alerted_at is not None and (
+                isinstance(last_alerted_at, bool)
+                or not isinstance(last_alerted_at, (int, float))
+                or last_alerted_at <= 0 or down_since is None
+                or last_alerted_at < down_since):
+            return None
+        return {
+            "down_since": down_since,
+            "consecutive_failures": streak,
+            "alert_threshold": threshold,
+            "alert_cooldown_s": cooldown,
+            "last_alerted_at": last_alerted_at,
+        }
+
+    def down_since(self, name):
+        """The snapshot's reported outage start, or None.
+
+        From the same reported state `down_alert_state` reads
+        back, so a malformed or self-contradictory snapshot
+        shows no outage start rather than a duration beside a
+        streak that cannot be judged.
+        """
+        state = self.down_alert_state(name)
+        return None if state is None else state["down_since"]
+
+    def consecutive_failures(self, name):
+        """The snapshot's reported fail streak, or 0.
+
+        From the same reported state `down_alert_state` reads
+        back, so the streak and the outage clock are the same
+        run and can never disagree.
+        """
+        state = self.down_alert_state(name)
+        return 0 if state is None else state["consecutive_failures"]
 
     def cert_expiry(self, name):
         """The snapshot's reported certificate expiry, or None.

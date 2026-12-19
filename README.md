@@ -275,9 +275,16 @@ endpoint, and serves a small status dashboard over `http.server`.
   The Alert at column is the endpoint's own `alert_threshold`
   (the flap threshold in effect when it sets none) and the
   Cooldown column is its `alert_cooldown_s` (`-` when it never
-  re-pages); a snapshot carries no alert records, so unlike the
-  live dashboard it shows the configured cooldown rather than
-  the time until the next re-page while an endpoint is DOWN.
+  re-pages); a snapshot carries no alert records, so for a local
+  source, unlike the live dashboard, it shows the configured
+  cooldown rather than the time until the next re-page while an
+  endpoint is DOWN. A remote source's Down since / Fail streak /
+  Alert at / Cooldown cells render from the outage start, streak,
+  threshold, cooldown and paged time its snapshot reports, like a
+  local endpoint's — `300 s (re-alert in 3m 0s)` (`-` / 0 / the
+  default threshold for an older snapshot that carries no
+  down-alert fields, or a malformed one; a snapshot without the
+  paged-time field shows the cooldown bare).
   The Down since column is the same figure the dashboard shows,
   from the same `History.down_since()` — the duration from the
   first failed check in the current run of failures (unconfirmed
@@ -1415,7 +1422,10 @@ epoch second the endpoint's current outage last paged, or `null`
 when it never paged or has recovered since), `alert_cooldown_remaining_s`
 (how many seconds until it pages again while it stays DOWN — `0`
 when the cooldown has already elapsed, `null` when it is not down,
-has no cooldown, or never paged),
+has no cooldown, or never paged; a row re-served from a scraped
+snapshot keeps the outage start, streak, threshold, cooldown and
+paged time it was scraped with, the remaining cooldown re-derived
+from them),
 `recent_incidents`
 (the endpoint's recent outages, newest first, at most 5 — each
 `{"start", "end", "checks", "ongoing", "duration_s"}`, grouped the
@@ -3481,6 +3491,21 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Remote read-back of the down-alert fields:
+  `ApiStatusHistory` reads `down_since` /
+  `consecutive_failures` / `alert_threshold` /
+  `alert_cooldown_s` / `last_alerted_at` back, so a remote
+  source's Down since / Fail streak / Alert at / Cooldown cells
+  render like a local endpoint's — `300 s (re-alert in 3m 0s)`;
+  the paged-time field is optional (an older snapshot without
+  it shows the cooldown bare), a paged time beside no outage or
+  before the outage started is self-contradictory and stays
+  unjudged (a still-UP endpoint's unconfirmed failure run reads
+  back, as a local one does), a caller naming its own threshold
+  or cooldown wins over the reported one while the paged time
+  still counts, and a re-served `GET /api/status` row keeps the
+  outage start, streak, threshold, cooldown and paged time it
+  was scraped with — done in 0.171.0.
 - [x] Remote read-back of the SLA breach fields:
   `ApiStatusHistory` reads `sla_target` / `sla_breach` /
   `sla_shortfall_pct` / `sla_breach_alerted_at` back, so a
@@ -3530,6 +3555,46 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.171.0** — remote read-back of the down-alert fields: the
+  follow-up 0.170.0 promised, the last alerted-at field. A
+  remote source's Down since cell still showed `-`, its Fail
+  streak 0, its Alert at the default threshold and its Cooldown
+  `-` — its endpoints carry no config and its history has no
+  per-check records to judge an outage from — though the scraped
+  payload carried `down_since`, `consecutive_failures`,
+  `alert_threshold`, `alert_cooldown_s` and `last_alerted_at`
+  all along. `ApiStatusHistory` now reads those back into a
+  reported state (`down_alert_state`, with `down_since` /
+  `consecutive_failures` answering from the same state; a
+  locally recorded history has no reported state, its outage
+  still judged live from its checks and its paged time from the
+  alerter's records), so the dashboard/static-page text helpers
+  render a remote source's cells exactly as a local endpoint's —
+  `300 s (re-alert in 3m 0s)`, the countdown derived from the
+  reported cooldown and paged time — and a re-served
+  `GET /api/status` row keeps the outage start, streak,
+  threshold, cooldown and paged time it was scraped with (the
+  alerter's own record still wins where one exists). The
+  paged-time field is optional: an older snapshot without it, or
+  a null beside a down endpoint, reads back with no paged time
+  rather than failing the whole state. A caller naming its own
+  threshold or cooldown wins over the reported one, the paged
+  time still counting, since the record is per outage. Honest
+  limits: a malformed field (a non-positive threshold or
+  cooldown, a bad streak or paged time), a streak beside no
+  outage start or the reverse, a failure run beside a SKIPPED /
+  MAINTENANCE / UNKNOWN status, or a paged time beside no
+  outage or before the outage started — which contradicts the
+  per-outage record — makes the whole reported state unreadable
+  and the cells stay as they were, like the SLA fields; a
+  still-UP endpoint's unconfirmed failure run reads back, as a
+  local one does; and `alert_cooldown_remaining_s` is not read
+  back but re-derived, so it can never disagree with the
+  cooldown and paged time beside it. Next: the remaining fields
+  a remote snapshot carries but does not read back (method,
+  headers, expected status, check interval, latency budget,
+  retries) beside their columns.
 
 - **0.170.0** — remote read-back of the SLA breach fields: the
   follow-up 0.169.0 promised, starting with the SLA breach

@@ -514,6 +514,22 @@ class History:
         """
         return None
 
+    def down_alert_state(self, name):
+        """The down-alert state a snapshot reported, or None.
+
+        A recorded history has no reported state: the outage
+        start and fail streak are judged live from its checks
+        (`down_since` / `consecutive_failures`), the threshold
+        and cooldown come from the endpoint's config, and the
+        last-paged time from the alerter's records, so this
+        returns None. A snapshot-backed history (a remote
+        instance's `GET /api/status`) overrides it to read the
+        reported outage start / streak / threshold / cooldown /
+        last-paged time back, since it has neither the endpoint
+        config nor the per-check records to judge from.
+        """
+        return None
+
     def cert_expiry_alert_state(self, name):
         """The cert-expiry state a snapshot reported, or None.
 
