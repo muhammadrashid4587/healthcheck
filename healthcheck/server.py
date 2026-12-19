@@ -261,39 +261,60 @@ def endpoint_has_body_assertion(ep):
     return 1 if any(values) else 0
 
 
-def endpoint_method_text(ep):
+def endpoint_method_text(ep, history=None):
     """The HTTP method the endpoint is checked with, or "-".
 
     The configured method (HEAD, POST, ...) when the endpoint sets
     one; "-" when it uses the default GET — TCP endpoints show "-"
-    too, since they have no method at all. Shared by the dashboard
-    and the static status page, so the two can never disagree.
+    too, since they have no method at all. When the endpoint sets
+    none, the method a snapshot-backed `history` read back counts
+    instead (a remote source's endpoints carry no config, so its
+    column shows the method its snapshot was checked with).
+    Shared by the dashboard and the static status page, so the
+    two can never disagree.
     """
-    return ep.get("method") or "-"
+    method = ep.get("method")
+    if method is None and history is not None:
+        reported = history.http_request_state(ep["name"]) or {}
+        method = reported.get("method")
+    return method or "-"
 
 
-def endpoint_headers_text(ep):
+def endpoint_headers_text(ep, history=None):
     """The names of the extra request headers the check sends, or "-".
 
     Sorted and comma-separated ("Authorization, X-Api-Key"); "-" when
     the endpoint sends none. Only the names are ever shown — a header
     value is often a secret, so it never leaves the config file.
+    When the endpoint sets none, the header names a
+    snapshot-backed `history` read back count instead, so a
+    remote source's column renders like a local endpoint's.
     Shared by the dashboard and the static status page.
     """
     headers = ep.get("headers")
+    if not headers and history is not None:
+        reported = history.http_request_state(ep["name"]) or {}
+        headers = reported.get("headers")
     return ", ".join(sorted(headers)) if headers else "-"
 
 
-def endpoint_http_status_text(ep, cur):
+def endpoint_http_status_text(ep, cur, history=None):
     """Expected vs actual HTTP status for an endpoint, or "-".
 
     "expected 204, got 200" when the endpoint asserts on a code, the
     bare actual code when it does not, "-" when no status was ever
     returned — TCP endpoints, never-checked, skipped, maintenance.
     `cur` is the endpoint's most recent recorded check, or None.
+    When the endpoint asserts on no code of its own, the expected
+    code a snapshot-backed `history` read back counts instead, so
+    a remote source shows "expected 204, got -" (its snapshot's
+    actual code is not read back yet) instead of a bare "-".
     Shared by the dashboard and the static status page.
     """
     expected = ep.get("expect_status")
+    if expected is None and history is not None:
+        reported = history.http_request_state(ep["name"]) or {}
+        expected = reported.get("expect_status")
     actual = cur.get("status_code") if cur is not None else None
     if expected is None and actual is None:
         return "-"
@@ -945,7 +966,11 @@ def status_snapshot(history, endpoints, now=None,
     endpoints too), "headers" (the names of the extra request
     headers the endpoint sends with its checks, sorted, or None
     when it sends none — the values are never exposed, since a
-    header value is often a secret like an Authorization token),
+    header value is often a secret like an Authorization token;
+    a snapshot-backed history falls back to the method / header
+    names / expected status it read back where the caller names
+    none of its own, so a re-served row keeps the request config
+    it was scraped with),
     "check_interval_s" (the endpoint's own check
     interval in seconds, or None when it uses the global
     `interval_seconds`),
@@ -1183,16 +1208,30 @@ def status_snapshot(history, endpoints, now=None,
             (p99_alert.get("alerted_at")
              or p99_state.get("alerted_at"))
             if p99_state["alert"] else None)
+        # The HTTP request config a snapshot-backed history read
+        # back: a caller naming its own method / headers /
+        # expected status wins over the reported one, so a
+        # re-served row keeps the request config it was scraped
+        # with only where the caller sets none.
+        reported_request = history.http_request_state(name) or {}
+        expect_status = ep.get("expect_status")
+        if expect_status is None:
+            expect_status = reported_request.get("expect_status")
+        method = ep.get("method")
+        if method is None:
+            method = reported_request.get("method")
+        headers = (sorted(ep["headers"])
+                   if ep.get("headers")
+                   else reported_request.get("headers"))
         out.append({
             "name": name,
             "status": status,
             "depends_on": ep.get("depends_on"),
             "maintenance_windows": windows,
-            "expect_status": ep.get("expect_status"),
+            "expect_status": expect_status,
             "type": endpoint_type(ep),
-            "method": ep.get("method"),
-            "headers": (sorted(ep["headers"])
-                        if ep.get("headers") else None),
+            "method": method,
+            "headers": headers,
             "status_code": cur.get("status_code") if cur is not None
                          else None,
             "cert_expires_at": expires_at,
@@ -3826,8 +3865,10 @@ def render_dashboard(history, endpoints, now=None,
         cls = ("up" if status == "UP" else "down" if status == "DOWN"
                else "skipped" if status == "SKIPPED"
                else "maintenance" if status == "MAINTENANCE" else "")
-        headers_text = endpoint_headers_text(ep)
-        http_status = endpoint_http_status_text(ep, cur)
+        method_text = endpoint_method_text(ep, history=history)
+        headers_text = endpoint_headers_text(ep, history=history)
+        http_status = endpoint_http_status_text(
+            ep, cur, history=history)
         # SLA breach this month: the shortfall, and when the breach
         # alert fired — from the same helper the static status page
         # reads, so the dashboard and the page can never disagree.
@@ -3888,7 +3929,7 @@ def render_dashboard(history, endpoints, now=None,
             f"<td>{html.escape(streak_text)}</td>"
             f"<td>{html.escape(alert_text)}</td>"
             f"<td>{html.escape(cooldown_text)}</td>"
-            f"<td>{html.escape(endpoint_method_text(ep))}</td>"
+            f"<td>{html.escape(method_text)}</td>"
             f"<td>{html.escape(headers_text)}</td>"
             f"<td>{html.escape(http_status)}</td>"
             f"<td>{html.escape(cert_text)}</td>"

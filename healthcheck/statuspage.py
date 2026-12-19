@@ -57,11 +57,14 @@ source's snapshot reports the expiry, warning window and
 alerted time itself, so its Cert expires cell appends the time
 like the live dashboard's ("-" for an older snapshot that
 carries no cert fields, or a malformed one; a snapshot without
-the alerted-at field shows the days bare). An extra source's
-endpoints carry no config, so they show "-" for Method and
-Headers; a file source still shows real HTTP status and Cert
-expires from its recorded checks, while a remote source shows
-"-" for HTTP status — a snapshot carries no per-check records. The Latency p50 / p95 / p99 column is the
+the alerted-at field shows the days bare). A remote source's
+Method / Headers cells render from the method and header names
+its snapshot reports, like a local endpoint's, and its HTTP
+status cell shows the expected code it reports ("expected 204,
+got -" — the actual code is not read back yet); a file source
+still shows real HTTP status and Cert expires from its recorded
+checks, but "-" for Method and Headers, since a history file
+carries no endpoint config. The Latency p50 / p95 / p99 column is the
 nearest-rank percentiles over the last 24 hours of recorded
 latencies, ending in the sample size ("12.0 / 45.0 / 90.0 ms
 (3 checks)"), from the same `latency_percentiles_text` the
@@ -280,15 +283,19 @@ def _render_source(history, endpoints, generated, label=None,
         # time is appended for a local source, unlike the live
         # dashboard; a remote source's snapshot reports the
         # expiry, warning window and alerted time itself, and
-        # they read back, so its cell appends the time too. An
-        # extra source's endpoints carry no config, so they show
-        # "-" for Method and Headers; a file source still shows
-        # its recorded HTTP status and cert expiry, while a
-        # remote source shows "-" for HTTP status — its snapshot
-        # carries no per-check records.
-        method_text = endpoint_method_text(ep)
-        headers_text = endpoint_headers_text(ep)
-        http_status = endpoint_http_status_text(ep, cur)
+        # they read back, so its cell appends the time too. A
+        # remote source's snapshot also reports its method,
+        # header names and expected status, and those read back,
+        # so its Method / Headers cells render like a local
+        # endpoint's and its HTTP status cell shows the expected
+        # code ("expected 204, got -" — the actual code is not
+        # read back yet); a file source still shows its recorded
+        # HTTP status and cert expiry, but "-" for Method and
+        # Headers, since a history file carries no config.
+        method_text = endpoint_method_text(ep, history=history)
+        headers_text = endpoint_headers_text(ep, history=history)
+        http_status = endpoint_http_status_text(
+            ep, cur, history=history)
         cert_text = endpoint_cert_expiry_text(history, name, ep,
                                               now=generated)
         # Latency p50 / p95 / p99 over the endpoint's window,

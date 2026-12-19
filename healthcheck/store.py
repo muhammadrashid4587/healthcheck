@@ -530,6 +530,19 @@ class History:
         """
         return None
 
+    def http_request_state(self, name):
+        """The HTTP request config a snapshot reported, or None.
+
+        A recorded history has no reported state: the method,
+        extra headers and expected status come from the
+        endpoint's config, so this returns None. A
+        snapshot-backed history (a remote instance's
+        `GET /api/status`) overrides it to read the reported
+        method / header names / expected status back, since it
+        has no endpoint config to judge from.
+        """
+        return None
+
     def cert_expiry_alert_state(self, name):
         """The cert-expiry state a snapshot reported, or None.
 

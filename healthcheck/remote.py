@@ -17,7 +17,9 @@ TLS certificate expiry with the warning window and when the
 cert-expiry alert fired, its SLA target with this month's
 breach, shortfall and when the breach alert fired, and its
 current outage with the fail streak, alert threshold, re-page
-cooldown and when it last paged, but no per-check records. So
+cooldown and when it last paged, and the HTTP request it is
+checked with (method, extra header names, expected status),
+but no per-check records. So
 there is no latency sparkline and no incident list for a remote
 source — the page shows "-" for the sparkline and "No incidents
 recorded." rather than inventing either from one sample. A remote
@@ -38,6 +40,7 @@ import time
 import urllib.error
 import urllib.request
 
+from .checker import normalize_http_method
 from .store import History
 
 log = logging.getLogger("healthcheck")
@@ -562,6 +565,77 @@ class ApiStatusHistory(History):
         """
         state = self.down_alert_state(name)
         return 0 if state is None else state["consecutive_failures"]
+
+    def http_request_state(self, name):
+        """The snapshot's reported HTTP request config, or None.
+
+        Reads `method`, `headers` and `expect_status` back out
+        of the snapshot — the same fields the remote instance's
+        `GET /api/status` judged its own Method / Headers / HTTP
+        status columns from, so a remote source's columns render
+        like a local endpoint's (`HEAD`, `Authorization,
+        X-Api-Key`, `expected 204, got -`) instead of "-" for
+        want of endpoint config. The state carries those three
+        fields under their snapshot names; `headers` is the
+        sorted list of header names the payload carries (never
+        values — those never leave the generating instance's
+        config), or None when the check sends none. The actual
+        status code is not part of the state: it is a per-check
+        fact, and a snapshot's is read back separately, so the
+        HTTP status cell still shows `got -` until then.
+
+        An older snapshot that does not carry the three fields
+        at all returns None — unknown, not "default GET, no
+        headers, any 2xx/3xx" — and so does a malformed or
+        self-contradictory one (a method outside the allowed
+        set, a header list that is empty, holds a blank or
+        non-string name, or repeats one, an expected status
+        outside 100-599, any of the three set beside a `tcp`
+        or unknown `type`, which config load rejects): no
+        state is invented, and the columns stay "-". Explicit
+        nulls are a reported state, though: the remote endpoint
+        uses the default GET, sends no extra headers, and
+        accepts any 2xx/3xx, so the state carries them and the
+        columns show "-" for that reason instead.
+        """
+        ep = self._snapshot.get(name)
+        if ep is None or not all(
+                key in ep for key in ("method", "headers",
+                                      "expect_status")):
+            return None
+        try:
+            method = normalize_http_method(ep["method"])
+        except ValueError:
+            return None
+        headers = ep["headers"]
+        if headers is not None and (
+                not isinstance(headers, list) or not headers
+                or any(not isinstance(header, str)
+                       or not header.strip() for header in headers)
+                or len(set(headers)) != len(headers)):
+            return None
+        expect_status = ep["expect_status"]
+        if expect_status is not None and (
+                isinstance(expect_status, bool)
+                or not isinstance(expect_status, int)
+                or not 100 <= expect_status <= 599):
+            return None
+        # Only http endpoints carry a method, headers, or an
+        # expected status; config load rejects any of the three
+        # on a tcp endpoint, and an unknown type is one the
+        # checker would reject outright. An older snapshot with
+        # no `type` at all is not judged on it.
+        if "type" in ep and ep["type"] not in ("http", "tcp"):
+            return None
+        if ep.get("type") == "tcp" and (
+                method is not None or headers is not None
+                or expect_status is not None):
+            return None
+        return {
+            "method": method,
+            "headers": sorted(headers) if headers else None,
+            "expect_status": expect_status,
+        }
 
     def cert_expiry(self, name):
         """The snapshot's reported certificate expiry, or None.

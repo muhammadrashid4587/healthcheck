@@ -303,6 +303,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   so the two pages can never disagree; a snapshot carries no alert
   records, so unlike the live dashboard the page does not append
   the time a cert-expiry alert fired for a local source. A remote
+  source's Method / Headers cells render from the method and
+  header names its snapshot reports, like a local endpoint's,
+  and its HTTP status cell shows the expected code it reports
+  (`expected 204, got -` — the actual code is not read back
+  yet; `-` for an older snapshot that carries no request
+  fields, or a malformed one). A remote
   source's Cert expires cell renders from the expiry, warning
   window and alerted-at time its snapshot reports, like a local
   endpoint's — `5d (soon) alerted 06:12` (`-` for an older
@@ -389,12 +395,15 @@ endpoint, and serves a small status dashboard over `http.server`.
   snapshot carries (threshold, alert, sample size — `-` when an
   older snapshot carries none); a
   snapshot carries no per-check records, so there is no latency
-  sparkline and no incident list for a remote source, and the
-  Method, Headers, HTTP status, Cert expires, Depends on, and
-  Maintenance columns all show
-  `-` there (a file source still shows its recorded HTTP status
-  and cert expiry, but `-` for Method, Headers, Depends on, and
-  Maintenance, since a history file carries no endpoint config), and an
+  sparkline and no incident list for a remote source; its
+  Method, Headers, HTTP status (expected code only), Cert
+  expires, Down since, Fail streak, Alert at, Cooldown, Latency
+  p95/p99 alert and SLA breach columns render from the fields
+  its snapshot reports, while Depends on and Maintenance still
+  show `-` there (a file source still shows its recorded HTTP
+  status and cert expiry, but `-` for Method, Headers, Depends
+  on, and Maintenance, since a history file carries no endpoint
+  config), and an
   unreachable instance (or bad JSON) logs a warning and renders
   empty rather than failing the page.
   An endpoint whose dependency is not up shows SKIPPED, with the
@@ -1342,7 +1351,10 @@ method the endpoint is checked with, or `null` when it uses the
 default GET — `null` for `tcp` endpoints too), `headers` (the names of the extra
 request headers the endpoint sends with its checks, sorted, or `null` when it
 sends none — the values are never exposed, since a header value is often a
-secret like an Authorization token), `status_code` (the
+secret like an Authorization token; a row re-served from a
+scraped snapshot keeps the method, header names and expected
+status it was scraped with where the caller names none of its
+own), `status_code` (the
 most recent actual HTTP status, or `null` when none was ever
 returned), `cert_expires_at` (the epoch second the endpoint's TLS
 certificate expires, or `null` when no certificate was ever seen),
@@ -3491,6 +3503,20 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Remote read-back of the HTTP request fields:
+  `ApiStatusHistory` reads `method` / `headers` /
+  `expect_status` back, so a remote source's Method / Headers
+  cells render like a local endpoint's — `HEAD`,
+  `Authorization, X-Api-Key` (names only, as the payload
+  carries) — and its HTTP status cell shows the expected code
+  (`expected 204, got -`; the actual code is a per-check fact
+  and is not read back yet); request config beside a `tcp` or
+  unknown `type`, a method outside the allowed set, a bad
+  header list, or an expected status outside 100-599 is
+  self-contradictory and stays `-`, a caller naming its own
+  method / headers / expected status wins field by field, and
+  a re-served `GET /api/status` row keeps the request config
+  it was scraped with — done in 0.172.0.
 - [x] Remote read-back of the down-alert fields:
   `ApiStatusHistory` reads `down_since` /
   `consecutive_failures` / `alert_threshold` /
@@ -3555,6 +3581,36 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.172.0** — remote read-back of the HTTP request fields:
+  the follow-up 0.171.0 promised, starting with the request
+  config. A remote source's Method, Headers and HTTP status
+  cells still showed `-` — its endpoints carry no config —
+  though the scraped payload carried `method`, `headers` (the
+  names only; values never leave the generating instance's
+  config) and `expect_status` all along. `ApiStatusHistory`
+  now reads those back into a reported state
+  (`http_request_state`; a locally recorded history has no
+  reported state, its request config still coming from the
+  endpoint's config), so the dashboard/static-page text
+  helpers render a remote source's cells exactly as a local
+  endpoint's — `HEAD`, `Authorization, X-Api-Key`,
+  `expected 204, got -` — and a re-served `GET /api/status`
+  row keeps the method, header names and expected status it
+  was scraped with. A caller naming its own method, headers
+  or expected status wins field by field over the reported
+  one. Honest limits: a malformed field (a method outside the
+  allowed set, an empty / blank / repeated header name, an
+  expected status outside 100-599) or request config beside a
+  `tcp` or unknown `type` — which config load rejects — makes
+  the whole reported state unreadable and the cells stay `-`,
+  like the down-alert fields; explicit nulls are a reported
+  state (default GET, no extra headers, any 2xx/3xx); and the
+  actual `status_code` is not read back yet, so the HTTP
+  status cell still shows `got -`. Next: the remaining fields
+  a remote snapshot carries but does not read back (check
+  interval, latency budget, retries, actual status code)
+  beside their columns.
 
 - **0.171.0** — remote read-back of the down-alert fields: the
   follow-up 0.170.0 promised, the last alerted-at field. A
