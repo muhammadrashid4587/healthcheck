@@ -12,7 +12,8 @@ A snapshot is not history: it carries the remote instance's current
 status and its uptime figures (all-time, 24h, 7d, computed by the
 remote instance with the same rules), its latency percentiles and
 the p95/p99 latency-alert state it judged them against (threshold,
-alert, sample size), but no per-check records. So
+alert, sample size, and when the breach alert fired), but no
+per-check records. So
 there is no latency sparkline and no incident list for a remote
 source — the page shows "-" for the sparkline and "No incidents
 recorded." rather than inventing either from one sample. A remote
@@ -182,16 +183,20 @@ class ApiStatusHistory(History):
         """One percentile's reported alert state, or None.
 
         Reads `latency_<percentile>_threshold_ms`,
-        `latency_<percentile>_alert` and
-        `latency_<percentile>_checks` back out of the snapshot,
-        with the percentile figure itself from
+        `latency_<percentile>_alert`,
+        `latency_<percentile>_checks` and
+        `latency_<percentile>_alerted_at` back out of the
+        snapshot, with the percentile figure itself from
         `latency_percentiles` — the same fields the remote
         instance's `GET /api/status` judged its own alert
         columns from, so a remote source's columns render like
-        a local endpoint's instead of a bare "-" for want of
-        endpoint config. The state is the shape
-        `server.endpoint_latency_p95_alert` returns:
-        {"alert", "<percentile>_ms", "checks", "threshold_ms"}.
+        a local endpoint's (alerted time included) instead of a
+        bare "-" for want of endpoint config. The state is the
+        shape `server.endpoint_latency_p95_alert` returns:
+        {"alert", "<percentile>_ms", "checks", "threshold_ms",
+        "alerted_at"}. The alerted-at field is optional — an
+        older snapshot without it still reads back, with no
+        alerted time — since it only decorates a firing alert.
 
         An older snapshot that does not carry the alert fields
         at all returns None — unknown, not "no threshold" —
@@ -246,11 +251,23 @@ class ApiStatusHistory(History):
                   and value > threshold)
         if alert != judged:
             return None
+        # When the breach alert fired for the current crossing,
+        # or None when it has not fired (or an older snapshot
+        # does not carry the field). A time beside a non-firing
+        # alert contradicts the re-arm rule — a healed breach
+        # drops its record — so that snapshot is not judged.
+        alerted_at = ep.get(f"{prefix}_alerted_at")
+        if alerted_at is not None and (
+                isinstance(alerted_at, bool)
+                or not isinstance(alerted_at, (int, float))
+                or alerted_at <= 0 or not alert):
+            return None
         return {
             "alert": alert,
             f"{percentile}_ms": value,
             "checks": checks,
             "threshold_ms": threshold,
+            "alerted_at": alerted_at,
         }
 
     def latency_p95_alert_state(self, name):

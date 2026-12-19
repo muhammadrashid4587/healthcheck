@@ -396,12 +396,14 @@ def _reported_latency_alert_state(state, percentile, threshold):
     malformed one — the caller then judges live, or shows no
     data). A caller that names no threshold of its own gets
     the reported state as-is: the remote endpoint's threshold,
-    figure, sample size and alert, so its column renders like
-    a local endpoint's. A caller that does name a threshold
-    wins over the reported one — explicit config beats a
-    scraped snapshot — so the reported figure and sample size
-    are re-judged against it instead of trusting an alert
-    that was judged against a different threshold.
+    figure, sample size, alert and alerted time, so its column
+    renders like a local endpoint's. A caller that does name a
+    threshold wins over the reported one — explicit config
+    beats a scraped snapshot — so the reported figure and
+    sample size are re-judged against it instead of trusting
+    an alert that was judged against a different threshold;
+    the reported alerted time is dropped then, since that
+    breach fired against the other threshold, not this one.
     """
     if state is None:
         return None
@@ -413,13 +415,15 @@ def _reported_latency_alert_state(state, percentile, threshold):
         f"{percentile}_ms": value,
         "checks": state["checks"],
         "threshold_ms": threshold,
+        "alerted_at": None,
     }
 
 
 def endpoint_latency_p95_alert(history, ep, now=None, window_hours=24):
     """The endpoint's p95 latency-alert state, or no alert.
 
-    Returns {"alert", "p95_ms", "checks", "threshold_ms"}: the
+    Returns {"alert", "p95_ms", "checks", "threshold_ms",
+    "alerted_at"}: the
     windowed p95 over the last `window_hours` hours (24 by
     default, from the same `History.latency_summary` behind
     the percentiles the API reports and the dashboard's
@@ -457,6 +461,10 @@ def endpoint_latency_p95_alert(history, ep, now=None, window_hours=24):
         "p95_ms": p95,
         "checks": summary["count"] if summary is not None else 0,
         "threshold_ms": threshold,
+        # A locally judged state carries no fired time of its
+        # own; the alerter's records supply it where shown. A
+        # reported (remote) state carries the snapshot's.
+        "alerted_at": None,
     }
 
 
@@ -501,6 +509,10 @@ def endpoint_latency_p95_alert_text(history, ep, now=None,
         text = f"ALERT {p95:.1f} > {threshold:g} ms"
         alert = (latency_p95_alerts or {}).get(ep["name"]) or {}
         alerted = alert.get("alerted_at")
+        if alerted is None:
+            # A remote source's snapshot reports when its breach
+            # alert fired; the state read it back.
+            alerted = state.get("alerted_at")
         if alerted is not None:
             text += (" alerted " + time.strftime(
                 "%H:%M", time.localtime(alerted)))
@@ -514,7 +526,8 @@ def endpoint_latency_p95_alert_text(history, ep, now=None,
 def endpoint_latency_p99_alert(history, ep, now=None, window_hours=24):
     """The endpoint's p99 latency-alert state, or no alert.
 
-    Returns {"alert", "p99_ms", "checks", "threshold_ms"}: the
+    Returns {"alert", "p99_ms", "checks", "threshold_ms",
+    "alerted_at"}: the
     windowed p99 over the last `window_hours` hours (24 by
     default, from the same `History.latency_summary` behind
     the percentiles the API reports and the dashboard's
@@ -550,6 +563,10 @@ def endpoint_latency_p99_alert(history, ep, now=None, window_hours=24):
         "p99_ms": p99,
         "checks": summary["count"] if summary is not None else 0,
         "threshold_ms": threshold,
+        # A locally judged state carries no fired time of its
+        # own; the alerter's records supply it where shown. A
+        # reported (remote) state carries the snapshot's.
+        "alerted_at": None,
     }
 
 
@@ -590,6 +607,10 @@ def endpoint_latency_p99_alert_text(history, ep, now=None,
         text = f"ALERT {p99:.1f} > {threshold:g} ms"
         alert = (latency_p99_alerts or {}).get(ep["name"]) or {}
         alerted = alert.get("alerted_at")
+        if alerted is None:
+            # A remote source's snapshot reports when its breach
+            # alert fired; the state read it back.
+            alerted = state.get("alerted_at")
         if alerted is not None:
             text += (" alerted " + time.strftime(
                 "%H:%M", time.localtime(alerted)))
@@ -975,8 +996,13 @@ def status_snapshot(history, endpoints, now=None,
         p95_state = endpoint_latency_p95_alert(
             history, ep, now=now, window_hours=p95_window)
         p95_alert = (latency_p95_alerts or {}).get(name) or {}
-        p95_alerted_at = (p95_alert.get("alerted_at")
-                          if p95_state["alert"] else None)
+        # The alerter's record wins; a snapshot-backed history
+        # falls back to the alerted time it read back, so a
+        # re-served row keeps the time it was scraped with.
+        p95_alerted_at = (
+            (p95_alert.get("alerted_at")
+             or p95_state.get("alerted_at"))
+            if p95_state["alert"] else None)
         # The p99 breach alert for the current crossing, over the
         # same window as the p95: only a record for an alert that
         # is still firing counts — the same re-arm rule as the
@@ -984,8 +1010,10 @@ def status_snapshot(history, endpoints, now=None,
         p99_state = endpoint_latency_p99_alert(
             history, ep, now=now, window_hours=p95_window)
         p99_alert = (latency_p99_alerts or {}).get(name) or {}
-        p99_alerted_at = (p99_alert.get("alerted_at")
-                          if p99_state["alert"] else None)
+        p99_alerted_at = (
+            (p99_alert.get("alerted_at")
+             or p99_state.get("alerted_at"))
+            if p99_state["alert"] else None)
         out.append({
             "name": name,
             "status": status,

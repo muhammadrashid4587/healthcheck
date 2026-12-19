@@ -315,10 +315,12 @@ endpoint, and serves a small status dashboard over `http.server`.
   A snapshot carries no alert records, so unlike the live
   dashboard it does not append the time the breach alert fired.
   A remote source's p95/p99 alert columns render from the
-  threshold, alert and sample size its snapshot reports, like a
-  local endpoint's (`-` for an older snapshot that carries none
-  of the alert fields, or a malformed one); a file source's
-  endpoints carry no config, so they show `-`.
+  threshold, alert, sample size and alerted-at time its
+  snapshot reports, like a local endpoint's — a firing remote
+  alert appends `alerted HH:MM` too (`-` for an older snapshot
+  that carries none of the alert fields, or a malformed one; a
+  snapshot without the alerted-at field shows the alert bare);
+  a file source's endpoints carry no config, so they show `-`.
   The Last error column is the error string of the endpoint's
   most recent failed check that actually ran (`-` when it never
   failed), from the same helper the dashboard reads, so the two
@@ -3467,6 +3469,16 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Remote read-back of the latency alerted-at fields:
+  `ApiStatusHistory` also reads `latency_p95_alerted_at` /
+  `latency_p99_alerted_at` back, so a remote source's firing
+  alert cell appends `alerted HH:MM` before the sample size,
+  like the live dashboard's; the field is optional (an older
+  snapshot without it, or a null, shows the alert bare), a
+  fired time beside a non-firing alert is self-contradictory
+  and stays `-`, a caller re-judging against its own threshold
+  drops the reported time, and a re-served `GET /api/status`
+  row keeps the time it was scraped with — done in 0.168.0.
 - [x] Remote read-back of the latency alert fields:
   `ApiStatusHistory` reads `latency_p95_threshold_ms` /
   `latency_p95_alert` / `latency_p95_checks` (and the p99
@@ -3479,6 +3491,37 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.168.0** — remote read-back of the latency alerted-at
+  fields: the follow-up 0.167.0 promised. The threshold, alert
+  and sample size read back, but a remote source's firing alert
+  cell still showed no "alerted" time, though the scraped
+  payload carried `latency_p95_alerted_at` /
+  `latency_p99_alerted_at` all along. `ApiStatusHistory` now
+  reads those back into the alert state (`alerted_at`, the same
+  shape the shared `endpoint_latency_p95_alert` /
+  `endpoint_latency_p99_alert` return — a locally judged state
+  carries `None`, its fired time still coming from the
+  alerter's records), so the dashboard/static-page text helpers
+  append `alerted HH:MM` before the sample size for a remote
+  source exactly as for a local endpoint, and a re-served
+  `GET /api/status` row keeps the time it was scraped with
+  (the alerter's own record still wins where one exists). The
+  field is optional: an older snapshot without it, or a null
+  beside a firing alert, reads back with no fired time rather
+  than failing the whole state. A caller naming its own
+  threshold re-judges the figure and drops the reported time,
+  since that breach fired against the other threshold. Honest
+  limits: a malformed alerted-at (not a positive epoch second),
+  or a fired time beside a non-firing alert — which contradicts
+  the re-arm rule — makes the whole reported state unreadable
+  and the cell stays `-`, like the other alert fields; the
+  other alerted-at fields (`cert_expiry_alerted_at`,
+  `sla_breach_alerted_at`, `last_alerted_at`) are still not
+  read back, so a remote source's cert/SLA/down cells show no
+  alerted time. Next: read those back the same way, starting
+  with the cert-expiry alerted time beside the remote Cert
+  expires column.
 
 - **0.167.0** — remote read-back of the latency alert fields:
   the read-back 0.166.0 promised. `GET /api/status` carried the

@@ -6,14 +6,19 @@ snapshot (`ApiStatusHistory`).
 remote status-page source scraping that payload still showed "-"
 in its Latency p95/p99 alert columns: its endpoints carry no
 config, so no threshold, and its history has no per-check records
-to judge a summary from. The remote history now reads the
-reported threshold / alert / checks back (with the figure from
+to judge a summary from. 0.167.0 read the reported threshold /
+alert / checks back (with the figure from
 `latency_percentiles`), so the columns render like a local
-endpoint's. An older snapshot without the fields, or a malformed
-or self-contradictory one, stays "-" — nothing is invented.
+endpoint's. 0.168.0 reads `latency_p95_alerted_at` /
+`latency_p99_alerted_at` back too, so a remote alert cell
+appends the time the breach alert fired, like the live
+dashboard's. An older snapshot without the fields, or a
+malformed or self-contradictory one, stays "-" — nothing is
+invented.
 """
 
 import copy
+import time
 import unittest
 
 from healthcheck.checker import CheckResult
@@ -40,9 +45,11 @@ def _endpoint(**overrides):
         "latency_p95_threshold_ms": 400,
         "latency_p95_alert": True,
         "latency_p95_checks": 3,
+        "latency_p95_alerted_at": NOW - 3600,
         "latency_p99_threshold_ms": 2500,
         "latency_p99_alert": False,
         "latency_p99_checks": 3,
+        "latency_p99_alerted_at": None,
         "last_checked_at": NOW,
     }
     ep.update(overrides)
@@ -59,10 +66,10 @@ class RemoteLatencyAlertStateTests(unittest.TestCase):
         remote = _remote(_endpoint())
         self.assertEqual(remote.latency_p95_alert_state("web"), {
             "alert": True, "p95_ms": 812.3, "checks": 3,
-            "threshold_ms": 400})
+            "threshold_ms": 400, "alerted_at": NOW - 3600})
         self.assertEqual(remote.latency_p99_alert_state("web"), {
             "alert": False, "p99_ms": 2012.3, "checks": 3,
-            "threshold_ms": 2500})
+            "threshold_ms": 2500, "alerted_at": None})
         self.assertIsNone(remote.latency_p95_alert_state("ghost"))
         self.assertIsNone(remote.latency_p99_alert_state("ghost"))
 
@@ -78,10 +85,11 @@ class RemoteLatencyAlertStateTests(unittest.TestCase):
         self.assertEqual(
             endpoint_latency_p99_alert(remote, ep, now=NOW),
             remote.latency_p99_alert_state("web"))
+        fired = time.strftime("%H:%M", time.localtime(NOW - 3600))
         self.assertEqual(
             endpoint_latency_p95_alert_text(
                 remote, ep, now=NOW, sample_size=True),
-            "ALERT 812.3 > 400 ms (3 checks)")
+            f"ALERT 812.3 > 400 ms alerted {fired} (3 checks)")
         self.assertEqual(
             endpoint_latency_p99_alert_text(
                 remote, ep, now=NOW, sample_size=True),
@@ -89,8 +97,9 @@ class RemoteLatencyAlertStateTests(unittest.TestCase):
         page = render_status_page(
             History(), [], now=NOW,
             extra_sources=[("eu-west", remote, [ep])])
-        self.assertIn("<td>ALERT 812.3 &gt; 400 ms (3 checks)</td>",
-                      page)
+        self.assertIn(
+            f"<td>ALERT 812.3 &gt; 400 ms alerted {fired} "
+            f"(3 checks)</td>", page)
         self.assertIn("<td>p99 2012.3 / 2500 ms (3 checks)</td>",
                       page)
 
@@ -98,18 +107,20 @@ class RemoteLatencyAlertStateTests(unittest.TestCase):
         remote = _remote(_endpoint(
             latency_percentiles={"p50": 100.0, "p95": 210.0,
                                  "p99": 2012.3},
-            latency_p95_alert=False,
+            latency_p95_alert=False, latency_p95_alerted_at=None,
             latency_p99_threshold_ms=1500,
-            latency_p99_alert=True))
+            latency_p99_alert=True,
+            latency_p99_alerted_at=NOW - 60))
         ep = {"name": "web"}
         self.assertEqual(
             endpoint_latency_p95_alert_text(
                 remote, ep, now=NOW, sample_size=True),
             "p95 210.0 / 400 ms (3 checks)")
+        fired = time.strftime("%H:%M", time.localtime(NOW - 60))
         self.assertEqual(
             endpoint_latency_p99_alert_text(
                 remote, ep, now=NOW, sample_size=True),
-            "ALERT 2012.3 > 1500 ms (3 checks)")
+            f"ALERT 2012.3 > 1500 ms alerted {fired} (3 checks)")
 
     def test_no_threshold_is_a_reported_state(self):
         # Explicit nulls: the remote endpoint has no thresholds,
@@ -117,10 +128,11 @@ class RemoteLatencyAlertStateTests(unittest.TestCase):
         # still read back, figure and sample size included.
         remote = _remote(_endpoint(
             latency_p95_threshold_ms=None, latency_p95_alert=False,
+            latency_p95_alerted_at=None,
             latency_p99_threshold_ms=None, latency_p99_alert=False))
         self.assertEqual(remote.latency_p95_alert_state("web"), {
             "alert": False, "p95_ms": 812.3, "checks": 3,
-            "threshold_ms": None})
+            "threshold_ms": None, "alerted_at": None})
         ep = {"name": "web"}
         self.assertEqual(
             endpoint_latency_p95_alert_text(
@@ -133,10 +145,11 @@ class RemoteLatencyAlertStateTests(unittest.TestCase):
         remote = _remote(_endpoint(
             latency_percentiles=None, latency_percentiles_checks=0,
             latency_p95_alert=False, latency_p95_checks=0,
+            latency_p95_alerted_at=None,
             latency_p99_alert=False, latency_p99_checks=0))
         self.assertEqual(remote.latency_p95_alert_state("web"), {
             "alert": False, "p95_ms": None, "checks": 0,
-            "threshold_ms": 400})
+            "threshold_ms": 400, "alerted_at": None})
         ep = {"name": "web"}
         self.assertEqual(
             endpoint_latency_p95_alert_text(
@@ -184,6 +197,10 @@ class RemoteLatencyAlertStateTests(unittest.TestCase):
             {"latency_p95_checks": -1},
             {"latency_p95_checks": True},
             {"latency_p95_checks": 2.5},
+            {"latency_p95_alerted_at": "an hour ago"},
+            {"latency_p95_alerted_at": 0},
+            {"latency_p95_alerted_at": -3600},
+            {"latency_p95_alerted_at": True},
             {"latency_percentiles": {"p50": 210.0, "p95": "812.3",
                                      "p99": 2012.3}},
             {"latency_percentiles": {"p50": 210.0, "p95": -1.0,
@@ -205,8 +222,14 @@ class RemoteLatencyAlertStateTests(unittest.TestCase):
                     endpoint_latency_p95_alert_text(
                         remote, {"name": "web"}, now=NOW,
                         sample_size=True), "-")
+        # A fired time beside a non-firing alert contradicts
+        # the re-arm rule, for either percentile.
+        remote = _remote(_endpoint(
+            latency_p99_alerted_at=NOW - 60))
+        self.assertIsNone(remote.latency_p99_alert_state("web"))
         # The p99 twin rejects the same way.
-        remote = _remote(_endpoint(latency_p99_alert=True))
+        remote = _remote(_endpoint(latency_p99_alert=True,
+                                   latency_p99_alerted_at=None))
         self.assertIsNone(remote.latency_p99_alert_state("web"))
         self.assertEqual(
             endpoint_latency_p99_alert_text(
@@ -223,16 +246,37 @@ class RemoteLatencyAlertStateTests(unittest.TestCase):
         self.assertEqual(endpoint_latency_p95_alert(remote, ep,
                                                     now=NOW), {
             "alert": False, "p95_ms": 812.3, "checks": 3,
-            "threshold_ms": 1000})
+            "threshold_ms": 1000, "alerted_at": None})
         self.assertEqual(endpoint_latency_p99_alert(remote, ep,
                                                     now=NOW), {
             "alert": True, "p99_ms": 2012.3, "checks": 3,
-            "threshold_ms": 1500})
+            "threshold_ms": 1500, "alerted_at": None})
         # The same threshold as reported: the state as-is.
         same = {"name": "web", "latency_p95_threshold_ms": 400}
         self.assertEqual(
             endpoint_latency_p95_alert(remote, same, now=NOW),
             remote.latency_p95_alert_state("web"))
+
+    def test_missing_or_null_alerted_at_still_reads_back(self):
+        # An older snapshot carries no alerted-at field at all:
+        # the state reads back with no fired time, and the cell
+        # shows the alert bare rather than inventing one. A
+        # null (alert firing, no webhook record behind it) is
+        # the same.
+        ep = _endpoint()
+        del ep["latency_p95_alerted_at"]
+        del ep["latency_p99_alerted_at"]
+        for remote in (_remote(ep),
+                       _remote(_endpoint(
+                           latency_p95_alerted_at=None))):
+            self.assertEqual(
+                remote.latency_p95_alert_state("web")["alerted_at"],
+                None)
+            self.assertEqual(
+                endpoint_latency_p95_alert_text(
+                    remote, {"name": "web"}, now=NOW,
+                    sample_size=True),
+                "ALERT 812.3 > 400 ms (3 checks)")
 
     def test_local_history_has_no_reported_state(self):
         # A recorded history judges live from its summary and the
@@ -265,10 +309,13 @@ class RemoteLatencyAlertStateTests(unittest.TestCase):
                                     latency_ms=latency,
                                     checked_at=NOW - 60 + i))
         endpoints = [{"name": "web", "latency_p95_threshold_ms": 400,
-                      "latency_p99_threshold_ms": 2500},
+                      "latency_p99_threshold_ms": 1500},
                      {"name": "ghost",
                       "latency_p95_threshold_ms": 400}]
-        payload = status_snapshot(hist, endpoints, now=NOW)
+        payload = status_snapshot(
+            hist, endpoints, now=NOW,
+            latency_p95_alerts={"web": {"alerted_at": NOW - 3600}},
+            latency_p99_alerts={"web": {"alerted_at": NOW - 60}})
         remote = ApiStatusHistory(copy.deepcopy(payload))
         for row in payload["endpoints"]:
             name = row["name"]
@@ -279,6 +326,8 @@ class RemoteLatencyAlertStateTests(unittest.TestCase):
                              row["latency_p95_alert"], name)
             self.assertEqual(p95["checks"],
                              row["latency_p95_checks"], name)
+            self.assertEqual(p95["alerted_at"],
+                             row["latency_p95_alerted_at"], name)
             p99 = remote.latency_p99_alert_state(name)
             self.assertEqual(p99["threshold_ms"],
                              row["latency_p99_threshold_ms"], name)
@@ -286,11 +335,15 @@ class RemoteLatencyAlertStateTests(unittest.TestCase):
                              row["latency_p99_alert"], name)
             self.assertEqual(p99["checks"],
                              row["latency_p99_checks"], name)
+            self.assertEqual(p99["alerted_at"],
+                             row["latency_p99_alerted_at"], name)
         self.assertEqual(
             endpoint_latency_p95_alert_text(
                 remote, {"name": "web"}, now=NOW, sample_size=True),
             endpoint_latency_p95_alert_text(
-                hist, endpoints[0], now=NOW, sample_size=True))
+                hist, endpoints[0], now=NOW, sample_size=True,
+                latency_p95_alerts={
+                    "web": {"alerted_at": NOW - 3600}}))
         self.assertEqual(
             endpoint_latency_p95_alert_text(
                 remote, {"name": "ghost"}, now=NOW, sample_size=True),
@@ -304,7 +357,9 @@ class RemoteLatencyAlertStateTests(unittest.TestCase):
             for key in ("latency_p95_threshold_ms",
                         "latency_p95_alert", "latency_p95_checks",
                         "latency_p99_threshold_ms",
-                        "latency_p99_alert", "latency_p99_checks"):
+                        "latency_p99_alert", "latency_p99_checks",
+                        "latency_p95_alerted_at",
+                        "latency_p99_alerted_at"):
                 self.assertEqual(after[key], before[key],
                                  f"{before['name']} {key}")
 

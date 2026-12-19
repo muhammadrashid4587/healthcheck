@@ -488,7 +488,8 @@ class History:
         `server.endpoint_latency_p95_alert`), so this returns
         None. A snapshot-backed history (a remote instance's
         `GET /api/status`) overrides it to read the reported
-        threshold / alert / checks back, since it has neither
+        threshold / alert / checks / alerted-at back, since it
+        has neither
         the endpoint config nor the per-check records to judge
         from.
         """
