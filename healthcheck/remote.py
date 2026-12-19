@@ -205,11 +205,47 @@ class ApiStatusHistory(History):
         return ep.get("uptime_pct")
 
     def latency_percentiles(self, name, seconds=24 * 3600, now=None):
+        """The snapshot's reported latency percentiles, or None.
+
+        Reads `latency_percentiles` back out of the snapshot —
+        the {"p50", "p95", "p99"} figures (ms) the remote
+        instance's `GET /api/status` judged its percentiles
+        column and p95/p99 alert columns from, so a remote
+        source's column renders like a local endpoint's and a
+        re-served row keeps the figures it was scraped with.
+        The figures are as reported, over the remote
+        instance's own window; a snapshot carries no per-check
+        records to re-judge them over another one.
+
+        An older snapshot that does not carry the field, and
+        an explicit null (no latency readings in the window),
+        both return None. So does a malformed one: anything
+        but exactly the three percentile keys, a value that
+        is not a finite, non-negative number (a bool, a
+        string, a null, a negative or non-finite figure), or
+        figures out of order — nearest-rank percentiles of
+        one sample always satisfy p50 <= p95 <= p99, so a
+        dict that does not is not one the generating instance
+        emitted. No figures are invented or partially read
+        back: the column stays "-" and a re-served row
+        reports null, like the malformed fields before it.
+        """
         ep = self._snapshot.get(name)
         if ep is None:
             return None
         pct = ep.get("latency_percentiles")
-        return dict(pct) if isinstance(pct, dict) else None
+        if not isinstance(pct, dict) \
+                or set(pct) != {"p50", "p95", "p99"}:
+            return None
+        for value in pct.values():
+            if (isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value < 0):
+                return None
+        if not pct["p50"] <= pct["p95"] <= pct["p99"]:
+            return None
+        return {"p50": pct["p50"], "p95": pct["p95"],
+                "p99": pct["p99"]}
 
     def latency_summary(self, name, seconds=24 * 3600, now=None):
         # A snapshot has percentiles but no sum of the latencies
@@ -288,13 +324,16 @@ class ApiStatusHistory(History):
         if isinstance(checks, bool) or not isinstance(checks, int) \
                 or checks < 0:
             return None
-        pct = ep.get("latency_percentiles")
-        value = pct.get(percentile) if isinstance(pct, dict) else None
-        if value is not None and (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or value < 0):
+        # The figure comes through the same validated
+        # read-back as the percentiles column, so a malformed
+        # dict (a missing or extra key, a bad value, figures
+        # out of order) yields no figure here either — and
+        # beside a non-zero check count that contradicts the
+        # snapshot, so no alert state is judged from it.
+        pct = self.latency_percentiles(name)
+        if pct is None and ep.get("latency_percentiles") is not None:
             return None
+        value = pct.get(percentile) if pct is not None else None
         # The reported fields must agree with each other, as
         # they do in a payload this code generated: no readings
         # means no figure and no alert, and the alert is the

@@ -3544,6 +3544,17 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Validated remote read-back of the latency percentiles:
+  `ApiStatusHistory.latency_percentiles` validates the
+  scraped dict's shape — exactly `{"p50", "p95", "p99"}`,
+  finite non-negative numbers, p50 <= p95 <= p99 as
+  nearest-rank percentiles of one sample always are — so a
+  malformed dict reports no figures (the column stays `-`, a
+  re-served row reports `null`, and no p95/p99 alert state is
+  judged from it) instead of crashing the column's
+  formatting or being re-served verbatim; an explicit `null`
+  and an older snapshot without the field still read as no
+  figures — done in 0.179.0.
 - [x] Remote read-back of the latency window:
   `ApiStatusHistory` reads `latency_p95_window_hours` back,
   so a re-served `GET /api/status` row, the latency p95/p99
@@ -3713,6 +3724,33 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.179.0** — validated remote read-back of the latency
+  percentiles: the hardening 0.178.0 promised. The
+  percentiles were read back from a scraped snapshot from
+  the start, but without validation — any dict was returned
+  as-is, so a missing key or a string value crashed the
+  percentiles column's formatting and a re-served
+  `GET /api/status` row carried the malformed dict verbatim.
+  `ApiStatusHistory.latency_percentiles` now validates the
+  dict's shape like every field read back since: exactly
+  `{"p50", "p95", "p99"}`, each a finite, non-negative
+  number (no bools, strings, nulls, negatives or
+  non-finite figures), in order — nearest-rank percentiles
+  of one sample always satisfy p50 <= p95 <= p99. A
+  malformed dict reports no figures at all: the column
+  stays `-`, a re-served row reports `null`, and the
+  p95/p99 alert read-back judges no state from it, since
+  its figure now comes through the same validated
+  read-back. Honest limits: an explicit `null` (no readings
+  in the window) and an older snapshot without the field
+  still read as no figures, exactly as before, and the
+  figures are still as reported over the remote instance's
+  own window — a snapshot carries no per-check records to
+  re-judge them. Next: the same hardening for the other
+  figures always read back without validation — the uptime
+  percentages and `latency_ms` are only checked numeric at
+  load, not finite or in range.
 
 - **0.178.0** — remote read-back of the latency window: the
   follow-up 0.177.0 promised, the last reported field a
