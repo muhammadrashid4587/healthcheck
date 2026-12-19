@@ -1929,6 +1929,25 @@ configured, even with no recorded latencies in the window,
 since the threshold is config, not a reading — so a rule can
 compare `healthcheck_latency_ms{quantile="0.99"}` against it
 instead of hardcoding a copy of each endpoint's config),
+and `healthcheck_latency_p99_checks` (gauge, how many latency
+readings the endpoint's windowed p99 is based on, from the
+`checks` of the same `endpoint_latency_p99_alert` state the
+alert gauge reads, over the same window — the endpoint's own
+`latency_p95_window_hours` when it sets one, else the
+configured default, since the p99 is judged over the p95
+window — so the gauge, the alert, and the latency-p99
+snapshot row (`GET /api/latency-p99`, the JSON/CSV report,
+and the digest) can never disagree, and a scrape can tell a
+p99 backed by 10,000 checks from one that is just the
+slowest of three, or require a minimum sample size before
+trusting the p99 alert — the tail needs it most, since at
+small counts the p99 is simply the slowest reading; always
+present, threshold or not — unlike the p99 and its alert, a
+count of 0 is itself the reading, no check ran in the
+window, exactly as the snapshot's `p99_ms` is null there,
+where `healthcheck_latency_ms_count` is simply absent;
+skipped and maintenance rounds ran no check and are
+excluded, a failed check ran so it counts),
 and `healthcheck_latency_p95_window_hours` (gauge, the window
 in hours the latency summary and both latency alert gauges are
 judged over — the endpoint's own `latency_p95_window_hours`
@@ -3376,8 +3395,47 @@ make test   # python3 -m unittest discover -s tests -v
   p95 is based on, always present (0 when none ran in the
   window, threshold or not) — so a scrape can weight the
   p95 alert by sample size — done in 0.160.0.
+- [x] `healthcheck_latency_p99_checks` gauge in
+  `GET /metrics`: how many latency readings the windowed
+  p99 is based on, always present (0 when none ran in the
+  window, threshold or not) — so a scrape can weight the
+  tail alert by sample size — done in 0.161.0.
 
 ## Changelog
+
+- **0.161.0** — `healthcheck_latency_p99_checks` gauge in
+  `GET /metrics`: the gauge 0.160.0 promised, closing the
+  identical gap on the tail. The p99 sample-size count rode
+  the latency-p99 snapshot row, so the JSON export,
+  `GET /api/latency-p99`, the CSV, and the digest carried
+  it, but no Prometheus series did, so a scrape could not
+  weight the p99 alert by sample size — and the tail needs
+  it most, since at small counts the p99 is simply the
+  slowest reading. The gauge is that count: the `checks` of
+  the same `endpoint_latency_p99_alert` state the alert
+  gauge reads, over the same window — the endpoint's own
+  `latency_p95_window_hours` when it sets one, else the
+  configured default, since the p99 is judged over the p95
+  window — so the gauge, the alert, and the snapshot row
+  can never disagree, which the tests pin against the
+  snapshot directly. Always present, threshold or not —
+  unlike the p99 and its alert, a count of 0 is itself the
+  reading (no check ran in the window, exactly as the
+  snapshot's `p99_ms` is null there), where
+  `healthcheck_latency_ms_count` is simply absent.
+  `?endpoint=NAME` scopes it like every other series.
+  Honest limits: while data exists it duplicates both
+  `healthcheck_latency_ms_count` and
+  `healthcheck_latency_p95_checks` — the same summary count
+  over the same window — and earns its place by the
+  explicit 0, the threshold-or-not presence, and naming
+  the p99 it backs; skipped and maintenance rounds are
+  excluded while a failed check counts, inheriting
+  `History.latency_summary`'s rules. Next: the sample-size
+  count in the latency-p95/p99 text reports — the snapshot,
+  JSON, CSV, digest, and now both gauges carry it, but the
+  plain-text report rows still show just the percentile
+  figure, so a terminal reader cannot weight it either.
 
 - **0.160.0** — `healthcheck_latency_p95_checks` gauge in
   `GET /metrics`: the gauge 0.159.0 promised. The p95

@@ -2068,6 +2068,28 @@ def render_metrics(history, endpoints, now=None,
       ``healthcheck_latency_ms{quantile="0.99"} >
       healthcheck_latency_p99_threshold_ms``) instead of
       hardcoding a copy of each endpoint's config.
+    - ``healthcheck_latency_p99_checks`` (gauge): how many
+      latency readings the endpoint's windowed p99 is based
+      on — the ``checks`` of the same
+      ``endpoint_latency_p99_alert`` state the alert gauge
+      above reads, over the same window (the endpoint's own
+      ``latency_p95_window_hours`` when it sets one, else the
+      configured default — the p99 is judged over the p95
+      window), so the gauge, the alert, and the
+      latency-p99 snapshot row (``GET /api/latency-p99``, the
+      JSON/CSV report, and the digest) can never disagree,
+      and a scrape can tell a p99 backed by 10,000 checks
+      from one that is just the slowest of three, or require
+      a minimum sample size before trusting the p99 alert —
+      the tail needs it most, since at small counts the p99
+      is simply the slowest reading. Always present,
+      threshold or not — unlike the p99 and its alert, a
+      count of 0 is itself the reading (no check ran in the
+      window, exactly as the snapshot's ``p99_ms`` is null
+      there), where ``healthcheck_latency_ms_count`` is
+      simply absent. Skipped and maintenance rounds ran no
+      check and are excluded; a failed check ran, so it
+      counts, inheriting ``History.latency_summary``'s rules.
     - ``healthcheck_latency_p95_window_hours`` (gauge): the
       window in hours the latency summary and both latency
       alert gauges above are judged over — the endpoint's own
@@ -2862,6 +2884,23 @@ def render_metrics(history, endpoints, now=None,
         lines.append(
             f'healthcheck_latency_p99_threshold_ms'
             f'{{name="{_prom_label(ep["name"])}"}} {threshold}')
+    lines.append("# HELP healthcheck_latency_p99_checks Latency "
+                 "readings the endpoint's windowed p99 latency is "
+                 "based on, over the endpoint's p95 window (the "
+                 "configured "
+                 f"default, {latency_p95_window_hours:g} hours, unless "
+                 "the endpoint sets its own "
+                 "latency_p95_window_hours; 0 when none ran).")
+    lines.append("# TYPE healthcheck_latency_p99_checks gauge")
+    for ep in endpoints:
+        ep_window = endpoint_p95_window_hours(
+            ep, latency_p95_window_hours)
+        state = endpoint_latency_p99_alert(
+            history, ep, now=now, window_hours=ep_window)
+        lines.append(
+            f'healthcheck_latency_p99_checks'
+            f'{{name="{_prom_label(ep["name"])}"}} '
+            f"{state['checks']}")
     lines.append("# HELP healthcheck_latency_p95_window_hours "
                  "Lookback window in hours the endpoint's latency "
                  "summary and p95/p99 alerts are judged over (its "
