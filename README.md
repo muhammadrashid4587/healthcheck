@@ -63,7 +63,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   name is a usage error (exit 2), checked before the no-webhook
   early return so a typo cannot pass silently. `--latency-p95-report` prints every endpoint's
   windowed p95 against its threshold as plain text — alerting
-  first (worst overage first), with a summary line (with
+  first (worst overage first), each row ending in its sample
+  size (`(3 checks)` — how many latency readings the p95 is
+  based on, 0 when none ran, threshold or not), with a
+  summary line (with
   `--latency-p95-out PATH` to write it to a file instead, and
   `--latency-p95-window-hours N` to look back N hours instead
   of the configured default window — a positive number,
@@ -125,7 +128,10 @@ endpoint, and serves a small status dashboard over `http.server`.
   digest, and as a column on the static status page.
   `--latency-p99-report` prints every endpoint's windowed p99
   against its threshold as plain text — alerting first (worst
-  overage first), with a summary line (with `--latency-p99-out
+  overage first), each row ending in its sample size
+  (`(3 checks)` — how many latency readings the p99 is based
+  on, 0 when none ran, threshold or not), with a summary line
+  (with `--latency-p99-out
   PATH` to write it to a file instead, and
   `--latency-p99-window-hours N` to look back N hours instead
   of the configured default window — an explicit per-call window
@@ -3400,8 +3406,40 @@ make test   # python3 -m unittest discover -s tests -v
   p99 is based on, always present (0 when none ran in the
   window, threshold or not) — so a scrape can weight the
   tail alert by sample size — done in 0.161.0.
+- [x] Sample-size count in the latency-p95/p99 text reports:
+  each plain-text row ends in `(N checks)` — the snapshot
+  row's own `checks`, the same count the CSV, JSON, digest,
+  and both gauges carry, present threshold or not and 0 when
+  none ran in the window — so a terminal reader can weight
+  the percentile figure too — done in 0.162.0.
 
 ## Changelog
+
+- **0.162.0** — sample-size count in the latency-p95/p99 text
+  reports: the count 0.161.0 promised, closing the last
+  reader-facing gap. The snapshot rows, JSON, CSV, digest,
+  and both `healthcheck_latency_p95_checks` /
+  `healthcheck_latency_p99_checks` gauges carried how many
+  latency readings the windowed percentile is based on, but
+  the plain-text report rows showed just the figure, so a
+  terminal reader could not weight a p95 from three checks
+  against one from three thousand. Each row of
+  `--latency-p95-report` and `--latency-p99-report` now ends
+  in `(N checks)` (`(1 check)` singular) — the snapshot
+  row's own `checks`, read through one shared helper, so the
+  text can never disagree with the CSV, JSON, or gauge,
+  which the tests pin row by row against the snapshot. It
+  is present threshold or not (a no-threshold row still has
+  readings behind its hidden percentile) and `(0 checks)`,
+  not omitted, when none ran in the window — a count of 0
+  is itself the reading, exactly as in the CSV and gauges.
+  A per-endpoint window note still precedes it, so the
+  count reads as scoped by that window. Honest limits: the
+  dashboard and static-page Latency p95/p99 alert columns
+  still show just the figure, so a browser reader cannot
+  weight it yet. Next: the sample-size count in those
+  dashboard / static-page alert columns — the last surface
+  showing a percentile without its sample size.
 
 - **0.161.0** — `healthcheck_latency_p99_checks` gauge in
   `GET /metrics`: the gauge 0.160.0 promised, closing the

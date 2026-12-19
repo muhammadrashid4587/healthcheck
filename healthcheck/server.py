@@ -1609,13 +1609,32 @@ def latency_p99_summary(snapshot):
             "no_data": no_data, "no_threshold": no_threshold}
 
 
+def _checks_note(row):
+    """Sample-size note for a latency text-report row: how many
+    latency readings the row's percentile is based on, as
+    " (3 checks)" / " (1 check)" / " (0 checks)" — the snapshot
+    row's own `checks`, the same count the CSV, JSON, digest,
+    and gauges carry, so the text can never disagree with them.
+    Present threshold or not, and 0 rather than omitted when no
+    check ran in the window: a count of 0 is itself the
+    reading. Rows built by hand without `checks` read as 0,
+    like the CSV export."""
+    checks = row.get("checks", 0)
+    return f" ({checks} check{'s' if checks != 1 else ''})"
+
+
 def render_latency_p95_report(snapshot):
     """Render a latency-p95 snapshot as plain text.
 
     One line per endpoint — the same text the dashboard's Latency
     p95 alert column shows ("ALERT 812.3 > 400 ms",
     "p95 210.0 / 400 ms", "400 ms (no data)", "-"), with the
-    endpoint's threshold named — alerting first (worst overage
+    endpoint's threshold named and the sample size appended
+    ("(3 checks)" — how many latency readings the p95 is based
+    on, the snapshot row's own `checks`, present threshold or
+    not and 0 when none ran, so a terminal reader can weight
+    the figure like the CSV, JSON, and gauge readers can) —
+    alerting first (worst overage
     first), so the endpoint that needs attention is at the top.
     The summary line counts alerting, within threshold, no data
     (a threshold but no recorded latencies in the window),
@@ -1646,11 +1665,11 @@ def render_latency_p95_report(snapshot):
             window_note = f" (window {row_window:g}h)"
         if threshold is None:
             lines.append(f"  {row['name']}: - (no threshold)"
-                         f"{window_note}")
+                         f"{window_note}{_checks_note(row)}")
         else:
             lines.append(f"  {row['name']}: {row['text']} "
                          f"(threshold {threshold:g} ms)"
-                         f"{window_note}")
+                         f"{window_note}{_checks_note(row)}")
     lines.append(f"  Summary: {counts['alerting']} alerting, "
                  f"{counts['within_threshold']} within "
                  f"threshold, {counts['no_data']} no data, "
@@ -1736,7 +1755,12 @@ def render_latency_p99_report(snapshot):
     endpoint — the same text the dashboard's Latency p99 alert
     column shows ("ALERT 2012.3 > 1500 ms",
     "p99 210.0 / 1500 ms", "1500 ms (no data)", "-"), with the
-    endpoint's threshold named — alerting first (worst overage
+    endpoint's threshold named and the sample size appended
+    ("(3 checks)" — how many latency readings the p99 is based
+    on, the snapshot row's own `checks`, present threshold or
+    not and 0 when none ran, so a terminal reader can weight
+    the tail figure like the CSV, JSON, and gauge readers
+    can) — alerting first (worst overage
     first), so the endpoint that needs attention is at the top.
     The summary line counts alerting, within threshold, no data
     (a threshold but no recorded latencies in the window),
@@ -1767,11 +1791,11 @@ def render_latency_p99_report(snapshot):
             window_note = f" (window {row_window:g}h)"
         if threshold is None:
             lines.append(f"  {row['name']}: - (no threshold)"
-                         f"{window_note}")
+                         f"{window_note}{_checks_note(row)}")
         else:
             lines.append(f"  {row['name']}: {row['text']} "
                          f"(threshold {threshold:g} ms)"
-                         f"{window_note}")
+                         f"{window_note}{_checks_note(row)}")
     lines.append(f"  Summary: {counts['alerting']} alerting, "
                  f"{counts['within_threshold']} within "
                  f"threshold, {counts['no_data']} no data, "
