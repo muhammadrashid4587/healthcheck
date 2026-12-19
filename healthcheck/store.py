@@ -499,6 +499,21 @@ class History:
         """The p99 twin of `latency_p95_alert_state`."""
         return None
 
+    def sla_breach_alert_state(self, name):
+        """The SLA breach state a snapshot reported, or None.
+
+        A recorded history has no reported state: the breach is
+        judged live from this month's checks and the endpoint's
+        configured target (see `sla.sla_report`), and the fired
+        time comes from the alerter's records, so this returns
+        None. A snapshot-backed history (a remote instance's
+        `GET /api/status`) overrides it to read the reported
+        target / breach / shortfall / alerted-at back, since it
+        has neither the endpoint config nor the per-check
+        records to judge from.
+        """
+        return None
+
     def cert_expiry_alert_state(self, name):
         """The cert-expiry state a snapshot reported, or None.
 

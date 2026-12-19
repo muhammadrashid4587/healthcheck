@@ -392,9 +392,11 @@ def _render_source(history, endpoints, generated, label=None,
         # below its `sla_target` in the page's calendar month
         # ("-" when it has no target, no data in the month, or
         # meets the target). A static snapshot carries no alert
-        # records, so no "alerted" time is appended, unlike the
-        # live dashboard; an extra source's endpoints carry no
-        # config, so they have no target and always show "-".
+        # records, so no "alerted" time is appended for a local
+        # source, unlike the live dashboard; a remote source's
+        # snapshot reports its target, breach, shortfall and
+        # alerted time, and those read back, so its cell renders
+        # like a local endpoint's, alerted time included.
         sla_text = endpoint_sla_breach_text(history, endpoints, name,
                                             now=generated)
         rows.append(

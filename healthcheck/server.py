@@ -701,10 +701,19 @@ def endpoint_sla_breach_text(history, endpoints, name, now=None,
     month, the time its breach alert fired is appended
     ("BREACH -9.9pp alerted 12:30"); a static snapshot carries
     no alert records, so it shows just the breach. `now` pins
-    the month (epoch seconds, defaulting to the current time);
-    an extra source's endpoints carry no config, so they have no
-    target and always show "-". Shared by the dashboard and the
-    static status page, so the two can never disagree.
+    the month (epoch seconds, defaulting to the current time).
+    A remote source's snapshot reports its target, breach,
+    shortfall and alerted time itself, and those read back
+    through `history.sla_breach_alert_state`, so its cell
+    renders like a local endpoint's even though its endpoints
+    carry no config and its history no per-check records — for
+    the snapshot's own month only, and a caller naming a
+    different target wins over the reported one (explicit
+    config beats a scraped snapshot; with no monthly records
+    to re-judge, the cell stays "-" then). A locally judged
+    verdict likewise wins over a reported one. Shared by the
+    dashboard and the static status page, so the two can never
+    disagree.
     """
     ref = time.time() if now is None else now
     current = time.localtime(ref)
@@ -712,15 +721,31 @@ def endpoint_sla_breach_text(history, endpoints, name, now=None,
     row = next((r for r in sla_report(history, endpoints,
                                       current.tm_year, current.tm_mon)
                 if r["name"] == name), {})
-    if row.get("met") is not False:
+    ep = next((e for e in endpoints if e["name"] == name), {})
+    reported = history.sla_breach_alert_state(name)
+    if reported is not None and (
+            reported.get("month") not in (None, month)
+            or (ep.get("sla_target") is not None
+                and ep.get("sla_target") != reported["target"])):
+        reported = None
+    if row.get("met") is False:
+        shortfall = row["shortfall_pct"]
+    elif row.get("met") is None and reported is not None \
+            and reported["breach"]:
+        shortfall = reported["shortfall_pct"]
+    else:
         return "-"
-    text = f"BREACH -{row['shortfall_pct']:.1f}pp"
+    text = f"BREACH -{shortfall:.1f}pp"
     alert = (sla_alerts or {}).get(name) or {}
-    if alert.get("month") == month:
-        alerted = alert.get("alerted_at")
-        if alerted is not None:
-            text += (" alerted " + time.strftime(
-                "%H:%M", time.localtime(alerted)))
+    alerted = (alert.get("alerted_at")
+               if alert.get("month") == month else None)
+    if alerted is None and reported is not None:
+        # A remote source's snapshot reports when its breach
+        # alert fired; the state read it back.
+        alerted = reported.get("alerted_at")
+    if alerted is not None:
+        text += (" alerted " + time.strftime(
+            "%H:%M", time.localtime(alerted)))
     return text
 
 
@@ -929,7 +954,11 @@ def status_snapshot(history, endpoints, now=None,
     When `sla_alerts` is given (the shared breach-alert records from
     the checker loop), "sla_breach_alerted_at" is the epoch second
     the breach alert fired for this endpoint in the current month,
-    or None when it has not fired. When `cert_alerts` is given
+    or None when it has not fired; a snapshot-backed history falls
+    back to the target / breach / shortfall / alerted time it read
+    back (for the snapshot's own month, and only while the caller
+    names no different target), so a re-served row keeps the SLA
+    fields it was scraped with. When `cert_alerts` is given
     (the shared cert-expiry-alert records from the checker loop),
     "cert_expiry_alerted_at" is the epoch second the cert-expiry
     alert fired for the endpoint's current certificate, or None
@@ -977,11 +1006,38 @@ def status_snapshot(history, endpoints, now=None,
             for w in (ep.get("maintenance_windows") or [])
         ]
         row = report.get(name, {})
+        # The SLA fields a snapshot-backed history read back:
+        # usable only for the snapshot's own month and while
+        # the caller names no different target — explicit
+        # config beats a scraped snapshot, and with no monthly
+        # records there is nothing to re-judge against it.
+        reported_sla = history.sla_breach_alert_state(name)
+        if reported_sla is not None and (
+                reported_sla.get("month") not in (None, month_str)
+                or (ep.get("sla_target") is not None
+                    and ep.get("sla_target")
+                    != reported_sla["target"])):
+            reported_sla = None
+        sla_target = ep.get("sla_target")
+        if sla_target is None and reported_sla is not None:
+            sla_target = reported_sla["target"]
         breached = row.get("met") is False
+        shortfall = row.get("shortfall_pct") if breached else None
+        if row.get("met") is None and reported_sla is not None:
+            breached = reported_sla["breach"]
+            shortfall = (reported_sla["shortfall_pct"]
+                         if breached else None)
         alert = (sla_alerts or {}).get(name) or {}
         alerted_at = None
         if alert.get("month") == month_str:
             alerted_at = alert.get("alerted_at")
+        if alerted_at is None and reported_sla is not None:
+            # The alerter's record wins; a snapshot-backed
+            # history falls back to the alerted time it read
+            # back, so a re-served row keeps the time it was
+            # scraped with — even beside a recovered breach,
+            # as the generating instance emits it.
+            alerted_at = reported_sla.get("alerted_at")
         expires_at = history.cert_expiry(name)
         reported_cert = history.cert_expiry_alert_state(name) or {}
         warn_days = ep.get("cert_expiry_warn_days")
@@ -1105,10 +1161,9 @@ def status_snapshot(history, endpoints, now=None,
             "retries_total": history.retries_total(name),
             "retry_on_failure": ep.get("retry_on_failure", True),
             "last_checked_at": last,
-            "sla_target": ep.get("sla_target"),
+            "sla_target": sla_target,
             "sla_breach": breached,
-            "sla_shortfall_pct": (row.get("shortfall_pct")
-                                  if breached else None),
+            "sla_shortfall_pct": shortfall,
             "sla_breach_alerted_at": alerted_at,
             "down_since": history.down_since(name),
             "consecutive_failures": history.consecutive_failures(name),

@@ -340,8 +340,13 @@ endpoint, and serves a small status dashboard over `http.server`.
   the page's calendar month, `-` when it has no target, no data
   in the month, or meets the target. A snapshot carries no alert
   records, so unlike the live dashboard it does not append the
-  time the breach alert fired; an extra source's endpoints carry
-  no config, so they have no target and always show `-`.
+  time the breach alert fired for a local source. A remote
+  source's SLA breach cell renders from the target, breach,
+  shortfall and alerted-at time its snapshot reports, like a
+  local endpoint's — `BREACH -9.9pp alerted 12:30` (`-` for an
+  older snapshot that carries no SLA fields, or a malformed one,
+  and for a snapshot from another month; a snapshot without the
+  alerted-at field shows the breach bare).
   The Downtime column is the total outage time in the last 30
   days, right after Uptime 30d — the same window that column
   covers — from the same `endpoint_downtime_text` the API's
@@ -1387,7 +1392,9 @@ it or has no target), `sla_shortfall_pct` (how far short it fell,
 or `null` when it did not breach), `sla_breach_alerted_at` (the
 epoch second its breach alert fired this month, or `null` when
 it has not fired — the same computation as `--sla-report`, so the
-live status and the report can never disagree), `down_since` (the
+live status and the report can never disagree; a row re-served
+from a scraped snapshot keeps the target, breach, shortfall and
+alerted time it was scraped with), `down_since` (the
 epoch second the current outage started — the first failed check
 in the current run of failures, unconfirmed ones included — or
 `null` when the endpoint is not currently down), `consecutive_failures`
@@ -3474,6 +3481,20 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Remote read-back of the SLA breach fields:
+  `ApiStatusHistory` reads `sla_target` / `sla_breach` /
+  `sla_shortfall_pct` / `sla_breach_alerted_at` back, so a
+  remote source's SLA breach cell renders like a local
+  endpoint's — `BREACH -9.9pp alerted 12:30`; the alerted-at
+  field is optional (an older snapshot without it shows the
+  breach bare), the figures are judged only for the snapshot's
+  own month, an alerted time beside no target or outside that
+  month is self-contradictory and stays `-` (one beside a
+  recovered breach still counts, as a local record does), a
+  caller naming a different target wins and stays `-` for want
+  of monthly records to re-judge, and a re-served
+  `GET /api/status` row keeps the target, breach, shortfall
+  and time it was scraped with — done in 0.170.0.
 - [x] Remote read-back of the cert-expiry fields:
   `ApiStatusHistory` reads `cert_expires_at` /
   `cert_expiry_warn_days` / `cert_expiry_alerted_at` back, so a
@@ -3509,6 +3530,41 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.170.0** — remote read-back of the SLA breach fields: the
+  follow-up 0.169.0 promised, starting with the SLA breach
+  alerted time. A remote source's SLA breach cell still showed
+  `-` — its endpoints carry no config and its history has no
+  per-check records to judge a month from — though the scraped
+  payload carried `sla_target`, `sla_breach`,
+  `sla_shortfall_pct` and `sla_breach_alerted_at` all along.
+  `ApiStatusHistory` now reads those back into a reported state
+  (`sla_breach_alert_state`, with the snapshot's own month; a
+  locally recorded history has no reported state, its breach
+  still judged live from its checks and its fired time from the
+  alerter's records), so the dashboard/static-page text helper
+  renders a remote cell exactly as a local one —
+  `BREACH -9.9pp alerted 12:30` — and a re-served
+  `GET /api/status` row keeps the target, breach, shortfall and
+  time it was scraped with (the alerter's own record still wins
+  where one exists). The alerted-at field is optional: an older
+  snapshot without it, or a null beside a breach, reads back
+  with no fired time rather than failing the whole state. The
+  figures describe the snapshot's own month and are not judged
+  against a later one; a caller naming a different target wins
+  over the reported one and stays `-`, since there are no
+  monthly records to re-judge against it. Honest limits: a
+  malformed field (a target outside (0, 100], a non-boolean
+  breach, a bad alerted time), a shortfall beside no breach or
+  none beside a breach, or an alerted time beside no target or
+  outside the snapshot's month — which contradicts the
+  per-month record — makes the whole reported state unreadable
+  and the cell stays `-`, like the cert-expiry fields; an
+  alerted time beside a recovered breach still counts, as a
+  local record does; and `last_alerted_at` is still not read
+  back, so a remote source's down cell shows no alerted time.
+  Next: read that back the same way, beside the remote Down
+  since / Alert at columns.
 
 - **0.169.0** — remote read-back of the cert-expiry fields: the
   follow-up 0.168.0 promised, starting with the cert-expiry

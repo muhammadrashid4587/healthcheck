@@ -14,7 +14,9 @@ remote instance with the same rules), its latency percentiles and
 the p95/p99 latency-alert state it judged them against (threshold,
 alert, sample size, and when the breach alert fired), and its
 TLS certificate expiry with the warning window and when the
-cert-expiry alert fired, but no per-check records. So
+cert-expiry alert fired, and its SLA target with this month's
+breach, shortfall and when the breach alert fired, but no
+per-check records. So
 there is no latency sparkline and no incident list for a remote
 source — the page shows "-" for the sparkline and "No incidents
 recorded." rather than inventing either from one sample. A remote
@@ -349,6 +351,95 @@ class ApiStatusHistory(History):
             "cert_expires_at": expires_at,
             "warn_days": warn_days,
             "alerted_at": alerted_at,
+        }
+
+    def sla_breach_alert_state(self, name):
+        """The snapshot's reported SLA breach state, or None.
+
+        Reads `sla_target`, `sla_breach`, `sla_shortfall_pct`
+        and `sla_breach_alerted_at` back out of the snapshot —
+        the same fields the remote instance's `GET /api/status`
+        judged its own SLA breach column from, so a remote
+        source's column renders like a local endpoint's
+        (alerted time included) instead of a bare "-" for want
+        of endpoint config or per-check records. The state is
+        {"target", "breach", "shortfall_pct", "alerted_at",
+        "month"}; the alerted-at field is optional — an older
+        snapshot without it still reads back, with no alerted
+        time — since it only decorates a breach. `month` is
+        the snapshot's own calendar month (from
+        `generated_at`, None when that is missing or unusable):
+        the breach figures describe that month, so a caller
+        judging a different one must not use them.
+
+        An older snapshot that does not carry the target /
+        breach / shortfall fields at all returns None —
+        unknown, not "no target" — and so does a malformed or
+        self-contradictory one (a target outside (0, 100], a
+        non-boolean breach, a shortfall beside no breach or
+        none beside a breach, a shortfall past the target, an
+        alerted time beside no target, or one outside the
+        snapshot's month): no state is invented, and the column
+        stays "-". An explicit null target is a reported state,
+        though: the remote endpoint has no target, so the state
+        carries it and the column shows "-" for that reason
+        instead. An alerted time beside no current breach is
+        not a contradiction — the alert fired earlier in the
+        month and uptime has since recovered past the target,
+        exactly as a local record still counts then; only the
+        breach cell hides it, as a local one does.
+        """
+        ep = self._snapshot.get(name)
+        if ep is None or not all(
+                key in ep for key in ("sla_target", "sla_breach",
+                                      "sla_shortfall_pct")):
+            return None
+        target = ep["sla_target"]
+        if target is not None and (
+                isinstance(target, bool)
+                or not isinstance(target, (int, float))
+                or not 0 < target <= 100):
+            return None
+        breach = ep["sla_breach"]
+        if not isinstance(breach, bool):
+            return None
+        shortfall = ep["sla_shortfall_pct"]
+        if breach:
+            if (target is None or isinstance(shortfall, bool)
+                    or not isinstance(shortfall, (int, float))
+                    or not 0 < shortfall <= target):
+                return None
+        elif shortfall is not None:
+            return None
+        generated = self._generated_at
+        month = None
+        if (isinstance(generated, (int, float))
+                and not isinstance(generated, bool)
+                and generated > 0):
+            stamp = time.localtime(generated)
+            month = f"{stamp.tm_year:04d}-{stamp.tm_mon:02d}"
+        # When the breach alert fired this month, or None when
+        # it has not fired (or an older snapshot does not carry
+        # the field). A time beside no target contradicts the
+        # per-month record — there is no target it could have
+        # breached — and so does one outside the snapshot's
+        # month, which the generating instance never emits.
+        alerted_at = ep.get("sla_breach_alerted_at")
+        if alerted_at is not None:
+            if (isinstance(alerted_at, bool)
+                    or not isinstance(alerted_at, (int, float))
+                    or alerted_at <= 0 or target is None):
+                return None
+            if month is not None:
+                stamp = time.localtime(alerted_at)
+                if f"{stamp.tm_year:04d}-{stamp.tm_mon:02d}" != month:
+                    return None
+        return {
+            "target": target,
+            "breach": breach,
+            "shortfall_pct": shortfall,
+            "alerted_at": alerted_at,
+            "month": month,
         }
 
     def cert_expiry(self, name):
