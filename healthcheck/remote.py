@@ -350,8 +350,9 @@ class ApiStatusHistory(History):
         An older snapshot that does not carry the alert fields
         at all returns None — unknown, not "no threshold" —
         and so does a malformed or self-contradictory one (a
-        non-positive threshold, a non-boolean alert, a bad
-        count, an alert that disagrees with the figure and
+        non-positive or non-finite threshold, a non-boolean
+        alert, a bad count, an alert that disagrees with the
+        figure and
         threshold beside it): no state is invented, and the
         column stays "-". An explicit null threshold is a
         reported state, though: the remote endpoint has no
@@ -373,6 +374,7 @@ class ApiStatusHistory(History):
         if threshold is not None and (
                 isinstance(threshold, bool)
                 or not isinstance(threshold, (int, float))
+                or not math.isfinite(threshold)
                 or threshold <= 0):
             return None
         alert = ep[f"{prefix}_alert"]
@@ -496,9 +498,9 @@ class ApiStatusHistory(History):
         at all returns None — unknown, not "no certificate" —
         and so does a malformed or self-contradictory one (a
         non-positive or non-finite expiry, a non-positive
-        warning window, a bad alerted time, an alerted time
-        beside no certificate at all):
-        no state is invented, and the column stays "-". An
+        or non-finite warning window, a bad alerted time, an
+        alerted time beside no certificate at all): no state
+        is invented, and the column stays "-". An
         explicit null expiry is a reported state, though: the
         remote endpoint saw no certificate, so the state
         carries it and the column shows "-" for that reason
@@ -522,6 +524,7 @@ class ApiStatusHistory(History):
         if warn_days is not None and (
                 isinstance(warn_days, bool)
                 or not isinstance(warn_days, (int, float))
+                or not math.isfinite(warn_days)
                 or warn_days <= 0):
             return None
         # When the cert-expiry alert fired for this certificate,
@@ -656,9 +659,10 @@ class ApiStatusHistory(History):
         An older snapshot that does not carry the outage /
         streak / threshold / cooldown fields at all returns
         None — unknown, not "no outage" — and so does a
-        malformed or self-contradictory one (a non-positive
-        threshold or cooldown, a bad streak, a streak beside no
-        outage start or the reverse, a DOWN endpoint with no
+        malformed or self-contradictory one (a bad alert
+        threshold, a non-positive or non-finite cooldown, a
+        bad streak, a streak beside no outage start or the
+        reverse, a DOWN endpoint with no
         failure run, a failure run beside a SKIPPED /
         MAINTENANCE / UNKNOWN status, a paged time beside no
         outage or before the outage started): no state is
@@ -697,6 +701,7 @@ class ApiStatusHistory(History):
         if cooldown is not None and (
                 isinstance(cooldown, bool)
                 or not isinstance(cooldown, (int, float))
+                or not math.isfinite(cooldown)
                 or cooldown <= 0):
             return None
         # The outage start and the streak are the same run of

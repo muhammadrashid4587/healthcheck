@@ -3544,6 +3544,15 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Validated remote read-back of the per-state numeric
+  settings: the latency p95/p99 thresholds, the cert-expiry
+  warning window and the re-page cooldown are each finite
+  and positive on read-back, like the per-state stamps
+  before them — they were only checked positive, and
+  Infinity passes a positive check while NaN passes every
+  comparison, so both read back verbatim; a non-finite
+  setting now reports no state for its column, exactly as
+  a zero/negative one already did — done in 0.183.0.
 - [x] Validated remote read-back of the per-state stamps:
   the latency p95/p99, cert-expiry and SLA-breach
   alerted-at times, the cert expiry itself, the outage
@@ -3760,6 +3769,26 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.183.0** — validated remote read-back of the per-state
+  numeric settings: the hardening 0.182.0 named next. The
+  latency p95/p99 thresholds, the cert-expiry warning window
+  (`cert_expiry_warn_days`) and the re-page cooldown
+  (`alert_cooldown_s`) were only checked positive on
+  read-back — and Infinity passes a positive check while
+  NaN passes every comparison, so a scraped snapshot
+  carrying either (Python's json parses `Infinity`/`NaN`)
+  rendered and re-served it verbatim as a setting no
+  generating instance could have configured. Each is now
+  finite and positive, no bools, like the per-state stamps
+  before them. A malformed setting reports no state for its
+  column rather than rejecting the snapshot whole, exactly
+  as a zero/negative one already did — the rest of the
+  endpoint still renders. Honest limits: an explicit `null`
+  and an older snapshot without the fields still pass,
+  exactly as before, and the config-load validators for
+  these same settings are still only checked positive —
+  the next hardening step.
 
 - **0.182.0** — validated remote read-back of the per-state
   stamps: the hardening 0.181.0 named next. The latency
