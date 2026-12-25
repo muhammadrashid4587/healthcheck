@@ -3544,6 +3544,16 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Validated config-load of the per-state numeric
+  settings: the latency p95/p99 thresholds, the cert-expiry
+  warning window and the re-page cooldown (per-endpoint and
+  global) are each finite and positive at config load, like
+  their remote read-back before them — they were only checked
+  positive, and Infinity passes a positive check while NaN
+  passes every comparison, so both loaded verbatim from a
+  config Python's json parses; a non-finite setting now
+  refuses startup, exactly as a zero/negative one already
+  did — done in 0.184.0.
 - [x] Validated remote read-back of the per-state numeric
   settings: the latency p95/p99 thresholds, the cert-expiry
   warning window and the re-page cooldown are each finite
@@ -3769,6 +3779,28 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.184.0** — validated config-load of the per-state
+  numeric settings: the hardening 0.183.0 named next. The
+  latency p95/p99 thresholds, the cert-expiry warning window
+  (`cert_expiry_warn_days`) and the re-page cooldown
+  (`alert_cooldown_s`, per-endpoint and global) were only
+  checked positive at config load — and Infinity passes a
+  positive check while NaN passes every comparison, so a
+  config carrying either (Python's json parses
+  `Infinity`/`NaN`) loaded verbatim as a threshold, window
+  or cooldown the monitor could never judge or wait out,
+  even though the same figure arriving in a scraped remote
+  snapshot was already refused on read-back. Each is now
+  finite and positive, no bools, like the remote read-back
+  before it. A malformed setting refuses startup rather
+  than running degraded, exactly as a zero/negative one
+  already did. Honest limits: an absent setting and an
+  explicit `null` still pass, exactly as before, and the
+  CLI flag parsers for these same settings
+  (`--latency-p95-threshold`, `--latency-p99-threshold`,
+  `--alert-cooldown`) are still only checked positive —
+  the next hardening step.
 
 - **0.183.0** — validated remote read-back of the per-state
   numeric settings: the hardening 0.182.0 named next. The

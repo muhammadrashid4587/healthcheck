@@ -409,8 +409,9 @@ def validate_alert_cooldowns(cfg):
     since its last down alert. The value may also be set globally
     in the config (`alert_cooldown_s` at the top level) as the
     default for endpoints without their own. Either value must be
-    a positive number of seconds (an integer or a float, not a
-    bool, not a string). An endpoint without one never re-pages —
+    a finite positive number of seconds (an integer or a float,
+    not a bool, not a string). An endpoint without one never
+    re-pages —
     it alerts exactly once per outage, like before. Raises
     ValueError with a clear message; the monitor refuses to start
     rather than run with a cooldown it can never wait out.
@@ -419,6 +420,7 @@ def validate_alert_cooldowns(cfg):
     if global_value is not None and (
             isinstance(global_value, bool)
             or not isinstance(global_value, (int, float))
+            or not math.isfinite(global_value)
             or global_value <= 0):
         raise ValueError(
             f"alert_cooldown_s must be a positive number of "
@@ -429,6 +431,7 @@ def validate_alert_cooldowns(cfg):
             continue
         if (isinstance(value, bool)
                 or not isinstance(value, (int, float))
+                or not math.isfinite(value)
                 or value <= 0):
             raise ValueError(
                 f"endpoint {ep['name']!r}: alert_cooldown_s must be "
@@ -781,10 +784,10 @@ def validate_latency_p95_thresholds(endpoints):
     crosses it, the endpoint is in a latency-alert state (advisory
     only — the endpoint stays UP, like a cert-expiry warning).
     Any endpoint type can set one, and the value must be a
-    positive number (an integer or a float, not a bool, not a
-    string). Raises ValueError with a clear message; the monitor
-    refuses to start rather than run with a threshold it can
-    never judge.
+    finite positive number (an integer or a float, not a bool,
+    not a string). Raises ValueError with a clear message; the
+    monitor refuses to start rather than run with a threshold it
+    can never judge.
     """
     for ep in endpoints:
         value = ep.get("latency_p95_threshold_ms")
@@ -792,6 +795,7 @@ def validate_latency_p95_thresholds(endpoints):
             continue
         if (isinstance(value, bool)
                 or not isinstance(value, (int, float))
+                or not math.isfinite(value)
                 or value <= 0):
             raise ValueError(
                 f"endpoint {ep['name']!r}: latency_p95_threshold_ms "
@@ -807,10 +811,10 @@ def validate_latency_p99_thresholds(endpoints):
     window crosses it, the endpoint is in a latency-alert state
     (advisory only — the endpoint stays UP, like a cert-expiry
     warning or the p95 alert). Any endpoint type can set one,
-    and the value must be a positive number (an integer or a
-    float, not a bool, not a string). Raises ValueError with a
-    clear message; the monitor refuses to start rather than run
-    with a threshold it can never judge.
+    and the value must be a finite positive number (an integer
+    or a float, not a bool, not a string). Raises ValueError
+    with a clear message; the monitor refuses to start rather
+    than run with a threshold it can never judge.
     """
     for ep in endpoints:
         value = ep.get("latency_p99_threshold_ms")
@@ -818,6 +822,7 @@ def validate_latency_p99_thresholds(endpoints):
             continue
         if (isinstance(value, bool)
                 or not isinstance(value, (int, float))
+                or not math.isfinite(value)
                 or value <= 0):
             raise ValueError(
                 f"endpoint {ep['name']!r}: latency_p99_threshold_ms "
@@ -876,8 +881,9 @@ def validate_cert_expiry_warnings(endpoints):
 
     An http endpoint may declare how many days before its TLS
     certificate expires the monitor should warn (default 30,
-    `DEFAULT_CERT_EXPIRY_WARN_DAYS`): the value must be a positive
-    number (an integer or a float, not a bool, not a string).
+    `DEFAULT_CERT_EXPIRY_WARN_DAYS`): the value must be a finite
+    positive number (an integer or a float, not a bool, not a
+    string).
     TCP endpoints have no certificate, so the key is rejected
     there. Raises ValueError with a clear message; the monitor
     refuses to start rather than run with a warning window it can
@@ -893,6 +899,7 @@ def validate_cert_expiry_warnings(endpoints):
                 f"applies to http endpoints")
         if (isinstance(value, bool)
                 or not isinstance(value, (int, float))
+                or not math.isfinite(value)
                 or value <= 0):
             raise ValueError(
                 f"endpoint {ep['name']!r}: cert_expiry_warn_days must "
