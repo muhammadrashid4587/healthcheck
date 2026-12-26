@@ -3544,6 +3544,17 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Finite/positive CLI flag parsers for the per-state
+  numeric settings: `--latency-p95-threshold`,
+  `--latency-p99-threshold` and `--alert-cooldown` each
+  require a finite positive value, like their config-load
+  validators before them — they were only checked positive,
+  and `float()` parses `inf`/`Infinity`/`nan` (an overflowing
+  `1e999` becomes inf too), Infinity passes a positive check
+  while NaN passes every comparison, so both loaded verbatim
+  from the command line; a non-finite flag value now refuses
+  startup, exactly as a zero/negative one already did —
+  done in 0.185.0.
 - [x] Validated config-load of the per-state numeric
   settings: the latency p95/p99 thresholds, the cert-expiry
   warning window and the re-page cooldown (per-endpoint and
@@ -3779,6 +3790,25 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.185.0** — finite/positive CLI flag parsers for the
+  per-state numeric settings: the hardening 0.184.0 named
+  next. `--latency-p95-threshold`, `--latency-p99-threshold`
+  and `--alert-cooldown` were only checked positive — and
+  `float()` parses `inf`, `Infinity` and `nan` (an
+  overflowing literal like `1e999` becomes inf too),
+  Infinity passes a positive check while NaN passes every
+  comparison, so either loaded verbatim from the command
+  line as a threshold or cooldown the monitor could never
+  judge or wait out, even though the same figure in the
+  config file was already refused at load. Each flag value
+  is now finite and positive, like the config-load
+  validators before it. A malformed flag refuses startup
+  rather than running degraded, exactly as a zero/negative
+  one already did. Honest limits: the other numeric flag
+  parsers (`--check-interval`, `--max-latency`) and their
+  config-load validators are still only checked positive —
+  the next hardening step.
 
 - **0.184.0** — validated config-load of the per-state
   numeric settings: the hardening 0.183.0 named next. The

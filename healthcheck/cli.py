@@ -455,8 +455,9 @@ def parse_alert_cooldown(spec):
     The name is an endpoint in the config; the cooldown is how
     many seconds must pass between pages for that endpoint's
     ongoing outage (see `endpoint_alert_cooldown`). A spec without
-    '=', an empty name, or a cooldown that is not a positive
-    number is rejected. Raises ValueError with a clear message.
+    '=', an empty name, or a cooldown that is not a finite
+    positive number is rejected. Raises ValueError with a clear
+    message.
     """
     if "=" not in spec:
         raise ValueError(
@@ -474,10 +475,10 @@ def parse_alert_cooldown(spec):
         raise ValueError(
             f"--alert-cooldown cooldown must be a number, got "
             f"{cooldown!r}") from None
-    if value <= 0:
+    if value <= 0 or not math.isfinite(value):
         raise ValueError(
-            f"--alert-cooldown cooldown must be a positive number "
-            f"of seconds, got {cooldown!r}")
+            f"--alert-cooldown cooldown must be a finite positive "
+            f"number of seconds, got {cooldown!r}")
     return name, value
 
 
@@ -968,8 +969,8 @@ def parse_latency_p95_threshold(spec):
     p95 latency in milliseconds (over the last 24 hours) above
     which the endpoint is in a latency-alert state. A spec
     without '=', an empty name, or a threshold that is not a
-    positive number is rejected. Raises ValueError with a clear
-    message.
+    finite positive number is rejected. Raises ValueError with
+    a clear message.
     """
     if "=" not in spec:
         raise ValueError(
@@ -987,10 +988,10 @@ def parse_latency_p95_threshold(spec):
         raise ValueError(
             f"--latency-p95-threshold threshold must be a number, "
             f"got {threshold!r}") from None
-    if value <= 0:
+    if value <= 0 or not math.isfinite(value):
         raise ValueError(
-            f"--latency-p95-threshold threshold must be a positive "
-            f"number of milliseconds, got {threshold!r}")
+            f"--latency-p95-threshold threshold must be a finite "
+            f"positive number of milliseconds, got {threshold!r}")
     return name, value
 
 
@@ -1025,8 +1026,8 @@ def parse_latency_p99_threshold(spec):
     p99 latency in milliseconds (over the endpoint's window)
     above which the endpoint is in a latency-alert state. A spec
     without '=', an empty name, or a threshold that is not a
-    positive number is rejected. Raises ValueError with a clear
-    message.
+    finite positive number is rejected. Raises ValueError with
+    a clear message.
     """
     if "=" not in spec:
         raise ValueError(
@@ -1044,10 +1045,10 @@ def parse_latency_p99_threshold(spec):
         raise ValueError(
             f"--latency-p99-threshold threshold must be a number, "
             f"got {threshold!r}") from None
-    if value <= 0:
+    if value <= 0 or not math.isfinite(value):
         raise ValueError(
-            f"--latency-p99-threshold threshold must be a positive "
-            f"number of milliseconds, got {threshold!r}")
+            f"--latency-p99-threshold threshold must be a finite "
+            f"positive number of milliseconds, got {threshold!r}")
     return name, value
 
 
