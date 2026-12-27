@@ -3544,6 +3544,17 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Finite/positive `--check-interval` / `--max-latency`
+  flag parsers and config-load validators: each requires a
+  finite positive value, like the per-state numeric settings
+  before them — they were only checked positive, and
+  `float()` parses `inf`/`Infinity`/`nan` (an overflowing
+  `1e999` becomes inf too) while Python's json parses the
+  `Infinity`/`NaN` literals, Infinity passes a positive check
+  while NaN passes every comparison, so both loaded verbatim
+  from the command line or the config file; a non-finite
+  interval or budget now refuses startup, exactly as a
+  zero/negative one already did — done in 0.186.0.
 - [x] Finite/positive CLI flag parsers for the per-state
   numeric settings: `--latency-p95-threshold`,
   `--latency-p99-threshold` and `--alert-cooldown` each
@@ -3790,6 +3801,26 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.186.0** — finite/positive `--check-interval` /
+  `--max-latency` flag parsers and config-load validators:
+  the hardening 0.185.0 named next. The per-endpoint check
+  interval (`check_interval_s`) and latency budget
+  (`max_latency_ms`) were only checked positive, on the
+  command line and at config load alike — and `float()`
+  parses `inf`, `Infinity` and `nan` (an overflowing
+  literal like `1e999` becomes inf too) while Python's json
+  parses the `Infinity`/`NaN` literals, Infinity passes a
+  positive check while NaN passes every comparison, so
+  either loaded verbatim as an interval the monitor could
+  never schedule or a budget it could never judge. Each is
+  now finite and positive, like the per-state numeric
+  settings before it. A malformed flag or config setting
+  refuses startup rather than running degraded, exactly as
+  a zero/negative one already did. Honest limits: an absent
+  setting and an explicit `null` still pass, exactly as
+  before, and the global `interval_seconds` is still not
+  validated at config load — the next hardening step.
 
 - **0.185.0** — finite/positive CLI flag parsers for the
   per-state numeric settings: the hardening 0.184.0 named

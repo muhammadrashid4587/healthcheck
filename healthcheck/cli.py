@@ -527,8 +527,9 @@ def validate_check_intervals(endpoints):
     An endpoint may define its own check interval in seconds: it
     is checked on its own cadence instead of the global
     `interval_seconds`. Any endpoint type can set one, and the
-    value must be a positive number (an integer or a float, not a
-    bool, not a string). Raises ValueError with a clear message;
+    value must be a finite positive number (an integer or a
+    float, not a bool, not a string). Raises ValueError with a
+    clear message;
     the monitor refuses to start rather than run with an interval
     it can never schedule.
     """
@@ -538,6 +539,7 @@ def validate_check_intervals(endpoints):
             continue
         if (isinstance(value, bool)
                 or not isinstance(value, (int, float))
+                or not math.isfinite(value)
                 or value <= 0):
             raise ValueError(
                 f"endpoint {ep['name']!r}: check_interval_s must be a "
@@ -616,8 +618,8 @@ def parse_check_interval(spec):
 
     The name is an endpoint in the config; the interval is how many
     seconds pass between that endpoint's checks. A spec without '=',
-    an empty name, or an interval that is not a positive number is
-    rejected. Raises ValueError with a clear message.
+    an empty name, or an interval that is not a finite positive
+    number is rejected. Raises ValueError with a clear message.
     """
     if "=" not in spec:
         raise ValueError(
@@ -635,10 +637,10 @@ def parse_check_interval(spec):
         raise ValueError(
             f"--check-interval interval must be a number, got "
             f"{interval!r}") from None
-    if value <= 0:
+    if value <= 0 or not math.isfinite(value):
         raise ValueError(
-            f"--check-interval interval must be a positive number of "
-            f"seconds, got {interval!r}")
+            f"--check-interval interval must be a finite positive "
+            f"number of seconds, got {interval!r}")
     return name, value
 
 
@@ -760,10 +762,10 @@ def validate_latency_budgets(endpoints):
     An endpoint may declare a latency budget in milliseconds: a
     check that answers slower than the budget is DOWN, like any
     other failed check. Any endpoint type can set one, and the
-    value must be a positive number (an integer or a float, not a
-    bool, not a string). Raises ValueError with a clear message;
-    the monitor refuses to start rather than run with a budget it
-    can never judge.
+    value must be a finite positive number (an integer or a
+    float, not a bool, not a string). Raises ValueError with a
+    clear message; the monitor refuses to start rather than run
+    with a budget it can never judge.
     """
     for ep in endpoints:
         value = ep.get("max_latency_ms")
@@ -771,6 +773,7 @@ def validate_latency_budgets(endpoints):
             continue
         if (isinstance(value, bool)
                 or not isinstance(value, (int, float))
+                or not math.isfinite(value)
                 or value <= 0):
             raise ValueError(
                 f"endpoint {ep['name']!r}: max_latency_ms must be a "
@@ -913,8 +916,8 @@ def parse_max_latency(spec):
     The name is an endpoint in the config; the budget is the
     maximum latency in milliseconds that endpoint may answer
     within before the check counts as failed. A spec without '=',
-    an empty name, or a budget that is not a positive number is
-    rejected. Raises ValueError with a clear message.
+    an empty name, or a budget that is not a finite positive
+    number is rejected. Raises ValueError with a clear message.
     """
     if "=" not in spec:
         raise ValueError(
@@ -932,10 +935,10 @@ def parse_max_latency(spec):
         raise ValueError(
             f"--max-latency budget must be a number, got "
             f"{budget!r}") from None
-    if value <= 0:
+    if value <= 0 or not math.isfinite(value):
         raise ValueError(
-            f"--max-latency budget must be a positive number of "
-            f"milliseconds, got {budget!r}")
+            f"--max-latency budget must be a finite positive "
+            f"number of milliseconds, got {budget!r}")
     return name, value
 
 
