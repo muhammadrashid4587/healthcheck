@@ -801,6 +801,10 @@ normally without it.
 ```
 
 - `interval_seconds` — seconds between check rounds (default 30).
+  Must be a finite positive number (an integer or a float);
+  a bad value — zero, negative, `Infinity`/`NaN`, a string, a
+  bool or `null` — is rejected at config load, and a SIGHUP
+  reload carrying one keeps the running config.
 - `check_interval_s` — seconds between checks of one endpoint
   (optional, either type, e.g. `60`): the endpoint is checked on
   its own cadence instead of the global `interval_seconds`, which
@@ -3544,6 +3548,19 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Finite/positive global `interval_seconds` at config
+  load: the hardening 0.186.0 named next. The global interval
+  was not validated at all — Python's json parses the
+  `Infinity`/`NaN` literals, Infinity passes a positive check
+  while NaN passes every comparison, so either loaded verbatim
+  as an interval the scheduler could never sleep until (and a
+  zero, negative, string, bool or `null` loaded just as
+  freely, `null` handing the scheduler `None` instead of the
+  default 30). It is now finite and positive when present,
+  like the per-endpoint `check_interval_s` before it; an absent
+  setting still takes the default, a bad one refuses startup,
+  and a SIGHUP reload carrying one keeps the running config —
+  done in 0.187.0.
 - [x] Finite/positive `--check-interval` / `--max-latency`
   flag parsers and config-load validators: each requires a
   finite positive value, like the per-state numeric settings
@@ -3801,6 +3818,24 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.187.0** — finite/positive global `interval_seconds` at
+  config load: the hardening 0.186.0 named next. The global
+  check interval was not validated at all — Python's json
+  parses the `Infinity`/`NaN` literals, Infinity passes a
+  positive check while NaN passes every comparison, so either
+  loaded verbatim as an interval the scheduler could never
+  sleep until, even though the per-endpoint `check_interval_s`
+  was already refused. A zero, negative, string, bool or
+  `null` loaded just as freely (`null` handed the scheduler
+  `None`, not the default 30). The global interval is now
+  finite and positive when present, like the per-endpoint
+  interval before it. A malformed setting refuses startup
+  rather than running degraded, and a SIGHUP reload carrying
+  one keeps the running config. Honest limits: an absent
+  setting still takes the default 30, exactly as before, and
+  the other unvalidated numeric config keys (e.g. `history`)
+  are still taken as-is — the next hardening step.
 
 - **0.186.0** — finite/positive `--check-interval` /
   `--max-latency` flag parsers and config-load validators:

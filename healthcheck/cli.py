@@ -93,6 +93,7 @@ def load_config(path):
     validate_latency_p99_thresholds(endpoints)
     validate_latency_p95_window_overrides(endpoints)
     validate_cert_expiry_warnings(endpoints)
+    validate_interval_seconds(cfg)
     validate_check_intervals(endpoints)
     validate_retry_settings(cfg, endpoints)
     validate_maintenance_windows(endpoints)
@@ -519,6 +520,33 @@ def resolve_alert_cooldowns(cfg, args):
     for ep in cfg.get("endpoints", []):
         if ep.get("alert_cooldown_s") is None:
             ep["alert_cooldown_s"] = cfg.get("alert_cooldown_s")
+
+
+def validate_interval_seconds(cfg):
+    """Reject a bad global `interval_seconds` at config load.
+
+    The global interval is how many seconds pass between check
+    rounds for every endpoint without its own `check_interval_s`
+    (default 30 when absent). When present it must be a finite
+    positive number (an integer or a float, not a bool, not a
+    string, not null) — Python's json parses the `Infinity`/`NaN`
+    literals, Infinity passes a positive check while NaN passes
+    every comparison, so either would load verbatim as an
+    interval the scheduler could never sleep until. Raises
+    ValueError with a clear message; the monitor refuses to
+    start (and a SIGHUP reload keeps the running config)
+    rather than run with an interval it can never schedule.
+    """
+    if "interval_seconds" not in cfg:
+        return
+    value = cfg["interval_seconds"]
+    if (isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0):
+        raise ValueError(
+            f"interval_seconds must be a finite positive number "
+            f"of seconds, not {value!r}")
 
 
 def validate_check_intervals(endpoints):

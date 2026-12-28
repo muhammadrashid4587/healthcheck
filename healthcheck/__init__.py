@@ -20,7 +20,7 @@ too, and that alert shows on the dashboard and in GET
 /api/status as well.
 """
 
-__version__ = "0.186.0"
+__version__ = "0.187.0"
 
 from .alerts import (CertExpiryAlerter, LatencyP95Alerter,
                      LatencyP99Alerter, SlaBreachAlerter,
@@ -61,7 +61,8 @@ from .cli import (apply_alert_cooldown_overrides,
                   validate_alert_cooldowns, validate_alert_thresholds,
                   validate_cert_expiry_warnings,
                   validate_check_intervals, validate_http_methods,
-                  validate_latency_budgets, validate_latency_p95_thresholds,
+                  validate_interval_seconds, validate_latency_budgets,
+                  validate_latency_p95_thresholds,
                   validate_latency_p95_window_hours,
                   validate_latency_p95_window_overrides,
                   validate_latency_p99_thresholds,
@@ -268,6 +269,7 @@ __all__ = [
     "validate_check_intervals",
     "validate_digest_config",
     "validate_http_methods",
+    "validate_interval_seconds",
     "validate_latency_budgets",
     "validate_latency_p99_thresholds",
     "validate_request_headers",
