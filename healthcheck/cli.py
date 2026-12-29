@@ -94,6 +94,7 @@ def load_config(path):
     validate_latency_p95_window_overrides(endpoints)
     validate_cert_expiry_warnings(endpoints)
     validate_interval_seconds(cfg)
+    validate_history(cfg)
     validate_check_intervals(endpoints)
     validate_retry_settings(cfg, endpoints)
     validate_maintenance_windows(endpoints)
@@ -547,6 +548,33 @@ def validate_interval_seconds(cfg):
         raise ValueError(
             f"interval_seconds must be a finite positive number "
             f"of seconds, not {value!r}")
+
+
+def validate_history(cfg):
+    """Reject a bad global `history` at config load.
+
+    `history` is how many checks are kept per endpoint (default
+    100 when absent); it becomes the `maxlen` of each endpoint's
+    deque. When present it must be a positive integer (not a
+    bool, not a float, not a string, not null) — `null` would
+    hand the deque `maxlen=None`, silently unbounded instead of
+    the default 100, zero would discard every check as it is
+    recorded, `true` would keep exactly one, and a float
+    (including the `Infinity`/`NaN` literals Python's json
+    parses), a string or a negative would only fail later, when
+    the first check is recorded, as a bare TypeError/ValueError
+    from deque. Raises ValueError with a clear message; the
+    monitor refuses to start (and a SIGHUP reload keeps the
+    running config) rather than run with a history bound it
+    cannot keep.
+    """
+    if "history" not in cfg:
+        return
+    value = cfg["history"]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(
+            f"history must be a positive integer number of "
+            f"checks kept per endpoint, not {value!r}")
 
 
 def validate_check_intervals(endpoints):

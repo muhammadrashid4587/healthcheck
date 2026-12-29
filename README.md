@@ -894,7 +894,11 @@ normally without it.
   picks up changes. Dry-run mode (`--check`) applies the same
   rule and prints "(retried once)" on the line when a retry
   happened.
-- `history` — checks kept per endpoint (default 100).
+- `history` — checks kept per endpoint (default 100). Must be
+  a positive integer; a bad value — zero, negative, a float
+  (including `Infinity`/`NaN`), a string, a bool or `null` —
+  is rejected at config load, and a SIGHUP reload carrying one
+  keeps the running config.
 - `history_file` — path to a JSON file for persisting check history
   across restarts (optional; default is in-memory only). The
   `--history-file` flag overrides it. The file is written atomically
@@ -3548,6 +3552,19 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Positive-integer global `history` at config load: the
+  hardening 0.187.0 named next. The history bound was not
+  validated at all — `null` handed each endpoint's deque
+  `maxlen=None`, silently unbounded instead of the default
+  100, zero discarded every check as it was recorded, `true`
+  kept exactly one, and a float (including the
+  `Infinity`/`NaN` literals Python's json parses), a string
+  or a negative only failed later, when the first check was
+  recorded, as a bare TypeError/ValueError from deque. It is
+  now a positive integer when present, like the global
+  `interval_seconds` before it; an absent setting still takes
+  the default, a bad one refuses startup, and a SIGHUP reload
+  carrying one keeps the running config — done in 0.188.0.
 - [x] Finite/positive global `interval_seconds` at config
   load: the hardening 0.186.0 named next. The global interval
   was not validated at all — Python's json parses the
@@ -3818,6 +3835,25 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.188.0** — positive-integer global `history` at config
+  load: the hardening 0.187.0 named next. The history bound
+  (checks kept per endpoint, default 100) was not validated
+  at all — `null` handed each endpoint's deque
+  `maxlen=None`, silently unbounded instead of the default,
+  zero discarded every check as it was recorded, `true` kept
+  exactly one, and a float (including the `Infinity`/`NaN`
+  literals Python's json parses), a string or a negative only
+  failed later, when the first check was recorded, as a bare
+  TypeError/ValueError from deque. The bound is now a
+  positive integer when present, like the global
+  `interval_seconds` before it. A malformed setting refuses
+  startup rather than running degraded, and a SIGHUP reload
+  carrying one keeps the running config. Honest limits: an
+  absent setting still takes the default 100, exactly as
+  before, and the other unvalidated numeric config keys
+  (e.g. a tcp endpoint's `port`) are still taken as-is — the
+  next hardening step.
 
 - **0.187.0** — finite/positive global `interval_seconds` at
   config load: the hardening 0.186.0 named next. The global
