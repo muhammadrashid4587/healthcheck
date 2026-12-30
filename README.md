@@ -1242,7 +1242,12 @@ normally without it.
   is rejected at config load, and the key on a `tcp` endpoint is
   rejected too — a TCP check has no certificate to warn about.
 - `tcp` endpoint — `host` and `port` required; ok when the connect
-  succeeds.
+  succeeds. `port` must be an integer between 1 and 65535; a bad
+  value — zero, negative, above 65535, a float (including
+  `Infinity`/`NaN`), a string, a bool or `null` — is rejected at
+  config load, and a SIGHUP reload carrying one keeps the running
+  config, instead of the endpoint sitting DOWN forever for a
+  config typo.
 - `depends_on` — the name of another endpoint in the same config
   (optional, either type). When the dependency is DOWN, SKIPPED, or
   has never been checked, the dependent is not checked at all: it is
@@ -3552,6 +3557,18 @@ make test   # python3 -m unittest discover -s tests -v
   and present threshold or not — so a script can weight the
   alert booleans the same way it weights the percentiles —
   done in 0.166.0.
+- [x] Integer tcp `port` (1–65535) at config load: the
+  hardening 0.188.0 named next. Only the port's presence was
+  checked, so a malformed port — zero, negative, above 65535,
+  a float (including the `Infinity`/`NaN` literals Python's
+  json parses), a string, a bool or `null` — loaded verbatim
+  and surfaced only as a failed connect on every round: the
+  endpoint sat DOWN and paged forever for a config typo,
+  indistinguishable from the service actually being down. It
+  is now an integer between 1 and 65535, like the global
+  `history` before it; a bad one refuses startup, and a
+  SIGHUP reload carrying one keeps the running config — done
+  in 0.189.0.
 - [x] Positive-integer global `history` at config load: the
   hardening 0.187.0 named next. The history bound was not
   validated at all — `null` handed each endpoint's deque
@@ -3835,6 +3852,24 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.189.0** — integer tcp `port` (1–65535) at config load:
+  the hardening 0.188.0 named next. Only the port's presence
+  was checked before, so a malformed port — zero, negative,
+  above 65535, a float (including the `Infinity`/`NaN`
+  literals Python's json parses), a string, a bool or
+  `null` — loaded verbatim and surfaced only as a failed
+  connect on every round: the endpoint sat DOWN and paged
+  forever for what is really a config typo,
+  indistinguishable from the service actually being down.
+  The port is now an integer between 1 and 65535, like the
+  global `history` before it. A malformed setting refuses
+  startup rather than running degraded, and a SIGHUP reload
+  carrying one keeps the running config. Honest limits: a
+  tcp endpoint's `host` is still only checked for presence,
+  and the per-endpoint `timeout` key shown in the example
+  config is still not read at all (every check uses the
+  fixed 5-second timeout) — the next hardening steps.
 
 - **0.188.0** — positive-integer global `history` at config
   load: the hardening 0.187.0 named next. The history bound

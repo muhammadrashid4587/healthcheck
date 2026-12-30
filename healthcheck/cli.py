@@ -95,6 +95,7 @@ def load_config(path):
     validate_cert_expiry_warnings(endpoints)
     validate_interval_seconds(cfg)
     validate_history(cfg)
+    validate_tcp_ports(endpoints)
     validate_check_intervals(endpoints)
     validate_retry_settings(cfg, endpoints)
     validate_maintenance_windows(endpoints)
@@ -575,6 +576,35 @@ def validate_history(cfg):
         raise ValueError(
             f"history must be a positive integer number of "
             f"checks kept per endpoint, not {value!r}")
+
+
+def validate_tcp_ports(endpoints):
+    """Reject a bad tcp endpoint `port` at config load.
+
+    A tcp endpoint's `port` is handed to
+    `socket.create_connection` on every check, and only its
+    presence was checked before. A malformed port — zero,
+    negative, above 65535, a float (including the
+    `Infinity`/`NaN` literals Python's json parses), a string,
+    a bool or null — therefore loaded verbatim and surfaced
+    only as a failed connect on every round: the endpoint sat
+    DOWN and paged forever for what is really a config typo,
+    indistinguishable from the service actually being down.
+    The port must be an integer between 1 and 65535. Raises
+    ValueError with a clear message; the monitor refuses to
+    start (and a SIGHUP reload keeps the running config)
+    rather than check a port that cannot exist.
+    """
+    for ep in endpoints:
+        if ep.get("type") != "tcp":
+            continue
+        value = ep.get("port")
+        if (isinstance(value, bool)
+                or not isinstance(value, int)
+                or not 1 <= value <= 65535):
+            raise ValueError(
+                f"endpoint {ep['name']!r}: port must be an "
+                f"integer between 1 and 65535, not {value!r}")
 
 
 def validate_check_intervals(endpoints):
