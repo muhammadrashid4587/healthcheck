@@ -818,6 +818,15 @@ normally without it.
   is not in the config is rejected. A SIGHUP reload picks up
   `check_interval_s` changes from the edited file (a bad value
   keeps the running config), and re-applies the flags.
+- `timeout` — seconds one endpoint's check may take (optional,
+  either type, e.g. `2.5`): it bounds that endpoint's HTTP
+  request / TCP connect, so a slow endpoint can be given longer
+  and a hung one cut off sooner. Endpoints without one keep the
+  fixed 5-second default. Must be a finite positive number (an
+  integer or a float); a bad value — zero, negative,
+  `Infinity`/`NaN`, a string, a bool or `null` — is rejected at
+  config load, and a SIGHUP reload carrying one keeps the
+  running config.
 - `flap_threshold` — consecutive failed checks that confirm an
   outage (default 3). A failure below the threshold is recorded but
   unconfirmed: no alert, no uptime penalty, and the endpoint stays
@@ -3852,6 +3861,19 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.190.0** — per-endpoint `timeout` wired and validated at
+  config load: the hardening 0.189.0 named next. The `timeout`
+  key shown in the example config was never read before, so
+  every check used the fixed 5-second timeout whatever the
+  operator configured. An endpoint's own `timeout` (either
+  type) now bounds its HTTP request / TCP connect, endpoints
+  without one keep the 5-second default, and a malformed value
+  — zero, negative, `Infinity`/`NaN` (the literals Python's
+  json parses), a string, a bool or `null` — is refused at
+  config load; a SIGHUP reload carrying one keeps the running
+  config. Honest limits: a tcp endpoint's `host` is still only
+  checked for presence — the next hardening step.
 
 - **0.189.0** — integer tcp `port` (1–65535) at config load:
   the hardening 0.188.0 named next. Only the port's presence

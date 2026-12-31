@@ -96,6 +96,7 @@ def load_config(path):
     validate_interval_seconds(cfg)
     validate_history(cfg)
     validate_tcp_ports(endpoints)
+    validate_endpoint_timeouts(endpoints)
     validate_check_intervals(endpoints)
     validate_retry_settings(cfg, endpoints)
     validate_maintenance_windows(endpoints)
@@ -605,6 +606,48 @@ def validate_tcp_ports(endpoints):
             raise ValueError(
                 f"endpoint {ep['name']!r}: port must be an "
                 f"integer between 1 and 65535, not {value!r}")
+
+
+def validate_endpoint_timeouts(endpoints):
+    """Reject a bad per-endpoint `timeout` at config load.
+
+    An endpoint may set its own `timeout` in seconds (either
+    type, as shown in the example config): it bounds that
+    endpoint's HTTP request / TCP connect instead of the fixed
+    5-second default. The key was shown in the example config
+    but never read before, so every check used 5 seconds
+    whatever the operator configured. When present the value
+    must be a finite positive number (an integer or a float,
+    not a bool, not a string, not null) — Python's json parses
+    the `Infinity`/`NaN` literals, Infinity would let a hung
+    endpoint stall its check round forever while NaN passes
+    every comparison, and zero/negative would fail every check
+    instantly. Raises ValueError with a clear message; the
+    monitor refuses to start (and a SIGHUP reload keeps the
+    running config) rather than run with a timeout it cannot
+    honour.
+    """
+    for ep in endpoints:
+        if "timeout" not in ep:
+            continue
+        value = ep["timeout"]
+        if (isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value <= 0):
+            raise ValueError(
+                f"endpoint {ep['name']!r}: timeout must be a "
+                f"finite positive number of seconds, "
+                f"not {value!r}")
+
+
+def endpoint_timeout(ep, default=5.0):
+    """Seconds one endpoint's check may take: its own `timeout`
+    when set, else `default` (the fixed 5 seconds)."""
+    value = ep.get("timeout")
+    if value is not None:
+        return value
+    return default
 
 
 def validate_check_intervals(endpoints):
@@ -1706,7 +1749,7 @@ def check_all(endpoints, history, timeout=5.0, alerter=None,
                 log.info("%s SKIPPED (%s)", name, result.error)
                 continue
         result = check_endpoint_with_retry(
-            ep, timeout=timeout,
+            ep, timeout=endpoint_timeout(ep, timeout),
             retry=True if retry is None else
             (retry(ep) if callable(retry) else bool(retry)))
         if dep is not None:

@@ -20,7 +20,7 @@ too, and that alert shows on the dashboard and in GET
 /api/status as well.
 """
 
-__version__ = "0.189.0"
+__version__ = "0.190.0"
 
 from .alerts import (CertExpiryAlerter, LatencyP95Alerter,
                      LatencyP99Alerter, SlaBreachAlerter,
@@ -44,6 +44,7 @@ from .cli import (apply_alert_cooldown_overrides,
                   apply_latency_p99_threshold_overrides,
                   dry_run_check, endpoint_alert_cooldown,
                   endpoint_alert_threshold, endpoint_interval,
+                  endpoint_timeout,
                   format_check_line, install_reload_handler,
                   latency_p95_window_hours, load_status_page_source,
                   make_cert_alerter,
@@ -68,6 +69,7 @@ from .cli import (apply_alert_cooldown_overrides,
                   validate_latency_p95_window_overrides,
                   validate_latency_p99_thresholds,
                   validate_request_headers,
+                  validate_endpoint_timeouts,
                   validate_retry_settings, validate_status_page_sources,
                   validate_tcp_ports)
 from .digest import (DEFAULT_DIGEST_INTERVAL_SECONDS, DigestAlerter,
@@ -171,6 +173,7 @@ __all__ = [
     "endpoint_headers_text",
     "endpoint_http_status_text",
     "endpoint_interval",
+    "endpoint_timeout",
     "endpoint_latency_budget_text",
     "endpoint_latency_p99_alert",
     "endpoint_latency_p99_alert_text",
@@ -279,6 +282,7 @@ __all__ = [
     "validate_retry_settings",
     "validate_sla_targets",
     "validate_status_page_sources",
+    "validate_endpoint_timeouts",
     "validate_tcp_ports",
     "validate_maintenance_windows",
     "write_status_page",
