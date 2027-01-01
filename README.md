@@ -1251,12 +1251,19 @@ normally without it.
   is rejected at config load, and the key on a `tcp` endpoint is
   rejected too — a TCP check has no certificate to warn about.
 - `tcp` endpoint — `host` and `port` required; ok when the connect
-  succeeds. `port` must be an integer between 1 and 65535; a bad
+  succeeds. `host` must be a bare hostname or IP address — a
+  non-empty string with no whitespace, scheme, path or port
+  (`db.internal`, `127.0.0.1`, an unbracketed `::1`); a URL,
+  `host:port`, a bracketed IPv6 literal, a malformed IPv4
+  address, a number, a bool or `null` is rejected at config
+  load. The check is syntax only, with no DNS lookup, so a name
+  that merely does not resolve yet still loads and reports
+  DOWN. `port` must be an integer between 1 and 65535; a bad
   value — zero, negative, above 65535, a float (including
   `Infinity`/`NaN`), a string, a bool or `null` — is rejected at
-  config load, and a SIGHUP reload carrying one keeps the running
-  config, instead of the endpoint sitting DOWN forever for a
-  config typo.
+  config load, and a SIGHUP reload carrying a bad `host` or
+  `port` keeps the running config, instead of the endpoint
+  sitting DOWN forever for a config typo.
 - `depends_on` — the name of another endpoint in the same config
   (optional, either type). When the dependency is DOWN, SKIPPED, or
   has never been checked, the dependent is not checked at all: it is
@@ -3861,6 +3868,23 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.191.0** — tcp `host` validated at config load: the
+  hardening 0.190.0 named next. Only the host's presence was
+  checked before, so a malformed host — empty or
+  whitespace-padded, a URL or `host:port` pasted where a bare
+  host belongs, a bracketed IPv6 literal, a malformed IPv4
+  address, a number, a bool or `null` — loaded verbatim and
+  surfaced only as a failed connect on every round: the
+  endpoint sat DOWN and paged forever for what is really a
+  config typo, indistinguishable from the service actually
+  being down. The host must now be a bare hostname or IP
+  address (syntax only, no DNS lookup at load, so a name that
+  does not resolve yet still loads and reports DOWN). A
+  malformed setting refuses startup rather than running
+  degraded, and a SIGHUP reload carrying one keeps the running
+  config. Honest limits: an `http` endpoint's `url` is still
+  only checked for presence — the next hardening step.
 
 - **0.190.0** — per-endpoint `timeout` wired and validated at
   config load: the hardening 0.189.0 named next. The `timeout`

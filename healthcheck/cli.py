@@ -16,6 +16,7 @@ Run it under whatever supervisor you already use and watch the logs.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import dataclasses
 import json
 import logging
@@ -96,6 +97,7 @@ def load_config(path):
     validate_interval_seconds(cfg)
     validate_history(cfg)
     validate_tcp_ports(endpoints)
+    validate_tcp_hosts(endpoints)
     validate_endpoint_timeouts(endpoints)
     validate_check_intervals(endpoints)
     validate_retry_settings(cfg, endpoints)
@@ -606,6 +608,85 @@ def validate_tcp_ports(endpoints):
             raise ValueError(
                 f"endpoint {ep['name']!r}: port must be an "
                 f"integer between 1 and 65535, not {value!r}")
+
+
+def validate_tcp_hosts(endpoints):
+    """Reject a bad tcp endpoint `host` at config load.
+
+    A tcp endpoint's `host` is handed to
+    `socket.create_connection` on every check, and only its
+    presence was checked before. A malformed host — empty or
+    whitespace-padded, a URL or `host:port` pasted where a bare
+    host belongs, a bracketed IPv6 literal, a number, a bool
+    or null — therefore loaded verbatim and surfaced only as a
+    failed connect on every round: the endpoint sat DOWN and
+    paged forever for what is really a config typo,
+    indistinguishable from the service actually being down.
+    The host must be a bare hostname or IP address: a non-empty
+    string with no whitespace, scheme, path or port, whose
+    labels are hostname labels (a trailing dot is fine), a
+    valid IPv4 address when it is all numbers and dots, or a
+    valid unbracketed IPv6 address when it contains a colon.
+    This is syntax only — no DNS lookup at load, so a name that
+    merely does not resolve yet still loads and reports DOWN.
+    Raises ValueError with a clear message; the monitor refuses
+    to start (and a SIGHUP reload keeps the running config)
+    rather than check a host that cannot exist.
+    """
+    for ep in endpoints:
+        if ep.get("type") != "tcp":
+            continue
+        value = ep.get("host")
+        if not _valid_tcp_host(value):
+            raise ValueError(
+                f"endpoint {ep['name']!r}: host must be a "
+                f"non-empty hostname or IP address (no scheme, "
+                f"port, path or whitespace), not {value!r}")
+
+
+def _valid_tcp_host(value):
+    if not isinstance(value, str) or not value:
+        return False
+    if value != value.strip():
+        return False
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127
+           for c in value):
+        return False
+    if any(c in value for c in "/\\?#@[]*"):
+        return False
+    if ":" in value:
+        # A colon means an IPv6 literal (host:port is the typo
+        # this rejects); a zone id (`fe80::1%eth0`) is allowed.
+        addr, _, zone = value.partition("%")
+        if "%" in value and (not zone or "%" in zone):
+            return False
+        try:
+            ipaddress.IPv6Address(addr)
+        except ValueError:
+            return False
+        return True
+    if "%" in value:
+        return False
+    name = value[:-1] if value.endswith(".") else value
+    if not name or len(name) > 253:
+        return False
+    labels = name.split(".")
+    if all(label.isdigit() for label in labels):
+        # All numbers and dots claims to be an IPv4 address;
+        # `999.1.1.1` is a typo, not a hostname to resolve.
+        try:
+            ipaddress.IPv4Address(name)
+        except ValueError:
+            return False
+        return True
+    for label in labels:
+        if not 1 <= len(label) <= 63:
+            return False
+        if label.startswith("-") or label.endswith("-"):
+            return False
+        if not all(c.isalnum() or c in "-_" for c in label):
+            return False
+    return True
 
 
 def validate_endpoint_timeouts(endpoints):
