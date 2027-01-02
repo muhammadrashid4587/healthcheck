@@ -1250,6 +1250,20 @@ normally without it.
   Must be a positive number (an integer or a float); a bad value
   is rejected at config load, and the key on a `tcp` endpoint is
   rejected too — a TCP check has no certificate to warn about.
+- `http` endpoint — `url` required; ok when the response status
+  is 2xx or 3xx (or `expect_status`, when set). `url` must be an
+  absolute `http://` or `https://` URL with a host — a hostname
+  or IP address under the same syntax rules as a tcp endpoint's
+  `host`, with an IPv6 literal bracketed (`http://[::1]:8080/`) —
+  and, when a port is given, an integer port between 1 and
+  65535. A bare host with no scheme, a non-http scheme, no host,
+  a bad port, whitespace or control characters, a number, a
+  bool or `null` is rejected at config load. The check is
+  syntax only, with no DNS lookup or request, so a name that
+  merely does not resolve yet still loads and reports DOWN, and
+  a SIGHUP reload carrying a bad `url` keeps the running
+  config, instead of the endpoint sitting DOWN forever for a
+  config typo.
 - `tcp` endpoint — `host` and `port` required; ok when the connect
   succeeds. `host` must be a bare hostname or IP address — a
   non-empty string with no whitespace, scheme, path or port
@@ -3868,6 +3882,28 @@ make test   # python3 -m unittest discover -s tests -v
   or self-contradictory one, stays `-` — done in 0.167.0.
 
 ## Changelog
+
+- **0.192.0** — http `url` validated at config load: the
+  hardening 0.191.0 named next. Only the URL's presence was
+  checked before, so a malformed URL — a bare host with no
+  scheme, a non-http scheme, no host, a non-numeric or
+  out-of-range port, whitespace or control characters, a
+  number, a bool or `null` — loaded verbatim and surfaced
+  only as a failed request on every round: the endpoint sat
+  DOWN and paged forever for what is really a config typo,
+  indistinguishable from the service actually being down.
+  The URL must now be an absolute `http://` or `https://`
+  URL with a valid hostname or IP address (the same syntax
+  rules as a tcp endpoint's `host`, IPv6 bracketed as URLs
+  require) and, when given, a port between 1 and 65535 —
+  syntax only, no DNS lookup or request at load, so a name
+  that does not resolve yet still loads and reports DOWN.
+  A malformed setting refuses startup rather than running
+  degraded, and a SIGHUP reload carrying one keeps the
+  running config. Honest limits: an endpoint's `name` and
+  `type` are still only checked for presence — an unknown
+  `type` loads and only fails when its check is dispatched
+  — the next hardening step.
 
 - **0.191.0** — tcp `host` validated at config load: the
   hardening 0.190.0 named next. Only the host's presence was

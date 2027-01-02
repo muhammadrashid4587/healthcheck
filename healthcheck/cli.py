@@ -25,6 +25,7 @@ import re
 import signal
 import threading
 import time
+from urllib.parse import urlsplit
 
 from . import __version__
 from .alerts import (CertExpiryAlerter, LatencyP95Alerter,
@@ -98,6 +99,7 @@ def load_config(path):
     validate_history(cfg)
     validate_tcp_ports(endpoints)
     validate_tcp_hosts(endpoints)
+    validate_http_urls(endpoints)
     validate_endpoint_timeouts(endpoints)
     validate_check_intervals(endpoints)
     validate_retry_settings(cfg, endpoints)
@@ -687,6 +689,109 @@ def _valid_tcp_host(value):
         if not all(c.isalnum() or c in "-_" for c in label):
             return False
     return True
+
+
+def validate_http_urls(endpoints):
+    """Reject a bad http endpoint `url` at config load.
+
+    An http endpoint's `url` is handed to urllib on every
+    check, and only its presence was checked before. A
+    malformed URL — a bare host with no scheme, a non-http
+    scheme, no host, a non-numeric or out-of-range port,
+    whitespace or control characters, a number, a bool or
+    null — therefore loaded verbatim and surfaced only as a
+    failed request on every round: the endpoint sat DOWN and
+    paged forever for what is really a config typo,
+    indistinguishable from the service actually being down.
+    The URL must be an absolute http:// or https:// URL with
+    a valid hostname or IP address (the same syntax rules as
+    a tcp endpoint's `host`, with an IPv6 literal bracketed
+    as URLs require) and, when a port is given, an integer
+    port between 1 and 65535. This is syntax only — no DNS
+    lookup or request at load, so a name that merely does
+    not resolve yet still loads and reports DOWN. Raises
+    ValueError with a clear message; the monitor refuses to
+    start (and a SIGHUP reload keeps the running config)
+    rather than check a URL that cannot exist.
+    """
+    for ep in endpoints:
+        if ep.get("type") != "http":
+            continue
+        value = ep.get("url")
+        if not _valid_http_url(value):
+            raise ValueError(
+                f"endpoint {ep['name']!r}: url must be a valid "
+                f"http:// or https:// URL with a host and, "
+                f"when given, a port between 1 and 65535 (no "
+                f"whitespace or control characters), "
+                f"not {value!r}")
+
+
+def _valid_http_url(value):
+    if not isinstance(value, str) or not value:
+        return False
+    # urlsplit silently strips tabs/newlines, so whitespace
+    # and control characters must be refused up front rather
+    # than parsed away; a backslash is not a URL separator.
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127
+           for c in value):
+        return False
+    if "\\" in value:
+        return False
+    # Every percent sign must start a percent-encoding.
+    if re.search(r"%(?![0-9A-Fa-f]{2})", value):
+        return False
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    if value[:len(parsed.scheme) + 3].lower() != (
+            parsed.scheme + "://"):
+        return False
+    netloc = parsed.netloc
+    if not netloc or netloc.count("@") > 1:
+        return False
+    userinfo, at, hostport = netloc.rpartition("@")
+    if at and not userinfo:
+        return False
+    if not at:
+        hostport = netloc
+    # The port, when present, is the text after the colon
+    # following the host (after the closing bracket for an
+    # IPv6 literal); an unbracketed host carries at most one
+    # colon, so `example.com:80:90` and a bare `::1` fail.
+    if hostport.startswith("["):
+        closing = hostport.find("]")
+        if closing < 0:
+            return False
+        rest = hostport[closing + 1:]
+        if rest and not rest.startswith(":"):
+            return False
+        port_text = rest[1:] if rest else None
+    elif hostport.count(":") > 1:
+        return False
+    elif ":" in hostport:
+        port_text = hostport.rpartition(":")[2]
+    else:
+        port_text = None
+    if port_text is not None and (
+            not port_text.isdigit()
+            or not 1 <= int(port_text) <= 65535):
+        return False
+    try:
+        host = parsed.hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    # An IPv6 zone id is percent-encoded in a URL
+    # (`[fe80::1%25eth0]`); decode it back to the bare form
+    # the tcp host rules expect.
+    if ":" in host:
+        host = host.replace("%25", "%", 1)
+    return _valid_tcp_host(host)
 
 
 def validate_endpoint_timeouts(endpoints):
